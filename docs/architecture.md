@@ -455,6 +455,12 @@ unless set, with the provider's own key), `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL
 time: `docker run -p 3000:3000 -e MONGODB_URI -e BETTER_AUTH_SECRET -e BETTER_AUTH_URL -e PUBLIC_PLUGIN_SOURCE …
 strata-web`.
 
+`BETTER_AUTH_SECRET` is required in production: without it (or with one under 32 characters) the server prints which
+setting is missing, never a value, and exits 1 at start (`instrumentation.ts`). There is no default and it is never
+derived from `MEMORY_API_TOKEN`, so rotating either leaves the other alone. `next build` doesn't need it. Outside
+production (the team's environment, tests) an unset secret is made at random once per server process, so restarting a
+development server signs everyone out (#89).
+
 To release: build the image, run `docker run --rm -e MONGODB_URI strata-web pnpm db:indexes` against the release's
 database (idempotent; it waits for the vector index and exits 1 if it isn't queryable), then replace the running
 container, with `PUBLIC_PLUGIN_SOURCE` set to the repository's git URL: /connect tells people to install the plugin
