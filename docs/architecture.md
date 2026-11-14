@@ -262,20 +262,28 @@ operator's own.
 ### The OpenCode sandbox
 
 `scripts/oc-sandbox.sh <opencode arguments>` runs a real `opencode` with this repository's plugin loaded, against the
-team's app and a stub model provider, with every file OpenCode keeps or reads under `.a6g/run/opencode/` in the current
-worktree (git ignores it). It never reads the operator's own OpenCode data, config, sessions, provider keys, global
-Claude Code instructions or skills. `opencode` starts from an emptied environment with an allowlist (the script unsets
-every other exported name, exports the allowlist and execs `opencode`; never `env -i`, which would put the token on a
-command line that `ps` shows to every local account): the four XDG homes (`XDG_DATA_HOME`, `XDG_CONFIG_HOME`,
-`XDG_STATE_HOME`, `XDG_CACHE_HOME`) under `.a6g/run/opencode/`; `HOME` and `OPENCODE_TEST_HOME` at
-`.a6g/run/opencode/home` (opencode 1.19.5 also reads `~/.opencode` as a config directory, `~/.claude/CLAUDE.md` into
-every system prompt, `~/.claude/skills`, `~/.agents/skills` and `~/.gitconfig`, all relative to that home);
-`OPENCODE_TEST_MANAGED_CONFIG_DIR` at `.a6g/run/opencode/managed` in place of `/Library/Application Support/opencode`;
-`TMPDIR`; `OPENCODE_DISABLE_CLAUDE_CODE=1` and `OPENCODE_DISABLE_EXTERNAL_SKILLS=1` on top; `PATH`, the terminal's
-settings and `MEMORY_*`. Nothing else from the caller's shell reaches it: no provider key, no `OPENCODE_CONFIG*`,
-`OPENCODE_DB` or `OPENCODE_API_KEY`. A bare `opencode` is refused by the team's guard for the same reason.
+team's app and a stub model provider, with every file OpenCode keeps or reads under the sandbox's run folder:
+`.a6g/run/opencode/` in the current worktree (git ignores it), or `OC_SANDBOX_RUN`, which must be an absolute path with
+no `.` or `..` components inside the checkout or the system temp folder (`/tmp`, or macOS's per-user one; symlinks are
+resolved before the check) and is refused otherwise, so it can never name the folders the operator's own OpenCode keeps.
+It never reads the operator's own OpenCode data, config, sessions, provider keys, global Claude Code instructions or
+skills. `opencode` starts from an empty environment and receives exactly an allowlist: the script runs a bash with an
+empty environment (`exec -c`) that reads the allowlisted `NAME=value` entries off a pipe, exports them and execs
+`opencode`; never `env -i NAME=value`, which would put the token on a command line that `ps` shows to every local
+account. The allowlist: the four XDG homes (`XDG_DATA_HOME`, `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME`)
+under the run folder; `HOME` and `OPENCODE_TEST_HOME` at its `home/` (opencode 1.19.5 also reads `~/.opencode` as a
+config directory, `~/.claude/CLAUDE.md` into every system prompt, `~/.claude/skills`, `~/.agents/skills` and
+`~/.gitconfig`, all relative to that home); `OPENCODE_TEST_MANAGED_CONFIG_DIR` at its `managed/` in place of
+`/Library/Application Support/opencode`; `TMPDIR`; `OPENCODE_DISABLE_CLAUDE_CODE=1` and
+`OPENCODE_DISABLE_EXTERNAL_SKILLS=1` on top; `PATH`, the terminal's settings and `MEMORY_*`. Because the environment
+starts empty rather than being pruned, nothing else from the caller's shell reaches it: no provider key, no
+`OPENCODE_CONFIG*`, `OPENCODE_DB` or `OPENCODE_API_KEY`, and neither the entries an `unset` loop can't remove (exported
+functions, `BASH_FUNC_*`; entries whose names aren't shell identifiers; a readonly `SHELLOPTS`, which would carry the
+caller's shell options into `opencode`). What `opencode` gets beyond the allowlist is only what a shell sets on start:
+`PWD`, `SHLVL` and `OLDPWD`. A bare `opencode` is refused by the team's guard for the same reason.
 `scripts/test/oc-sandbox.test.ts` runs the script against a fake binary that prints its environment and holds it to this
-list.
+list, with `OC_SANDBOX_RUN` pointing at a temporary folder it removes afterwards, so a test run leaves nothing in the
+checkout's `.a6g/run/opencode/`; it also proves each refusal of `OC_SANDBOX_RUN`.
 
 | Piece                                               | What                                                                                                                                                                                                                                                                                                                                                                                               |
 | --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

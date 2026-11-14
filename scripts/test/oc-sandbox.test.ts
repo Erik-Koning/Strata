@@ -1,10 +1,21 @@
 // The sandbox script's contract, without a real opencode: OC_SANDBOX_BIN points it at a fake binary that prints the
 // environment and arguments it was started with. What the test proves is what the security review asked for: opencode
-// starts from an empty environment with every home and directory under .a6g/run/opencode/, the operator's home, keys
-// and OpenCode settings never reach it, the token reaches it only in its environment, and only this repository's stub
-// is accepted on the stub port.
+// starts from an empty environment with every home and directory under the sandbox's run folder, the operator's home,
+// keys and OpenCode settings never reach it, the token reaches it only in its environment, and only this repository's
+// stub is accepted on the stub port. The run folder is a temporary one (OC_SANDBOX_RUN), so a test run leaves nothing
+// in the checkout's own .a6g/run/opencode/, and OC_SANDBOX_RUN is refused wherever it could leave the checkout or /tmp.
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -14,7 +25,7 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
 const SCRIPT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "oc-sandbox.sh");
 const ROOT = resolve(dirname(SCRIPT), "..");
-const RUN = join(ROOT, ".a6g", "run", "opencode");
+const CHECKOUT_RUN = join(ROOT, ".a6g", "run", "opencode");
 const TOKEN = "sandbox-test-token-0123456789abcdef";
 
 interface FakeRun {
@@ -23,12 +34,16 @@ interface FakeRun {
 }
 
 let dir: string;
+/** The sandbox's run folder for these tests, under the system temp folder; the script resolves symlinks, so this is
+ *  the real path (/var/folders is /private/var/folders on macOS). */
+let RUN: string;
 let fakeBin: string;
 let appEnv: string;
 let callerHome: string;
 
 beforeAll(() => {
   dir = mkdtempSync(join(tmpdir(), "oc-sandbox-"));
+  RUN = join(realpathSync(dir), "run");
   // The fake opencode: prints its environment and arguments as JSON, nothing else.
   fakeBin = join(dir, "opencode");
   writeFileSync(
@@ -77,6 +92,7 @@ function runSandbox(port: number, args: string[], extraEnv: Record<string, strin
       STUB_PORT: String(port),
       A6G_APP_ENV: appEnv,
       OC_SANDBOX_BIN: fakeBin,
+      OC_SANDBOX_RUN: join(dir, "run"),
       // What a caller's shell might hold, none of which may reach opencode.
       OPENAI_API_KEY: "sk-caller-key",
       ANTHROPIC_API_KEY: "caller-key",
@@ -85,13 +101,18 @@ function runSandbox(port: number, args: string[], extraEnv: Record<string, strin
       OPENCODE_DB: join(dir, "elsewhere.db"),
       OPENCODE_API_KEY: "caller-key",
       A6G_NAMESPACE: "verify-sandbox",
+      // What an `unset` loop can't remove: a readonly export that would carry the caller's shell options into
+      // opencode, an exported bash function, and an entry whose name isn't a shell identifier.
+      SHELLOPTS: "braceexpand:hashall",
+      "BASH_FUNC_leak%%": "() { echo leaked; }",
+      "WEIRD-NAME": "1",
       ...extraEnv,
     },
   });
 }
 
 describe("scripts/oc-sandbox.sh", () => {
-  test("starts opencode in an empty environment with every home under .a6g/run/opencode", async () => {
+  test("starts opencode in an empty environment with every home under the sandbox's run folder", async () => {
     const port = await freePort();
     const result = runSandbox(port, ["run", "hello"]);
     expect(result.status, result.stderr).toBe(0);
@@ -127,6 +148,10 @@ describe("scripts/oc-sandbox.sh", () => {
       "A6G_NAMESPACE",
       "STUB_PORT",
       "OC_SANDBOX_BIN",
+      "OC_SANDBOX_RUN",
+      "SHELLOPTS",
+      "BASH_FUNC_leak%%",
+      "WEIRD-NAME",
     ]) {
       expect(env[name], name).toBeUndefined();
     }
@@ -152,12 +177,11 @@ describe("scripts/oc-sandbox.sh", () => {
       "MEMORY_API_URL",
       "MEMORY_API_TOKEN",
       "MEMORY_PROJECT",
-      // What sh/node add on their own when started.
+      // What bash, sh and node set on their own when started.
       "PWD",
       "SHLVL",
       "_",
       "OLDPWD",
-      "SHELL",
       "__CF_USER_TEXT_ENCODING",
     ]);
     const stray = Object.keys(env).filter((name) => !allowed.has(name));
@@ -183,6 +207,54 @@ describe("scripts/oc-sandbox.sh", () => {
     for (const sub of ["home", "managed", "tmp"]) expect(existsSync(join(RUN, sub)), sub).toBe(true);
 
     // The stub it started is stopped when the run ends.
+    expect(await listening(port)).toBe(false);
+  });
+
+  test("OC_SANDBOX_RUN moves the whole run folder, and the checkout's own is left alone", async () => {
+    const checkoutConfig = join(CHECKOUT_RUN, "config", "opencode", "opencode.json");
+    const before = existsSync(checkoutConfig) ? statSync(checkoutConfig).mtimeMs : null;
+    const elsewhere = join(dir, "another-run");
+    const port = await freePort();
+    const result = runSandbox(port, ["--version"], { OC_SANDBOX_RUN: `${elsewhere}/` });
+    expect(result.status, result.stderr).toBe(0);
+    const fake = JSON.parse(result.stdout) as FakeRun;
+    const realElsewhere = realpathSync(elsewhere);
+    const homes: Array<[string, string]> = [
+      ["HOME", "home"],
+      ["OPENCODE_TEST_HOME", "home"],
+      ["OPENCODE_TEST_MANAGED_CONFIG_DIR", "managed"],
+      ["TMPDIR", "tmp"],
+      ["XDG_DATA_HOME", "data"],
+      ["XDG_CONFIG_HOME", "config"],
+      ["XDG_STATE_HOME", "state"],
+      ["XDG_CACHE_HOME", "cache"],
+    ];
+    for (const [name, sub] of homes) {
+      expect(fake.env[name], name).toBe(join(realElsewhere, sub));
+    }
+    expect(existsSync(join(elsewhere, "config", "opencode", "opencode.json"))).toBe(true);
+    expect(existsSync(join(elsewhere, "stub", "stub.log"))).toBe(true);
+    const after = existsSync(checkoutConfig) ? statSync(checkoutConfig).mtimeMs : null;
+    expect(after, "the checkout's .a6g/run/opencode was written").toBe(before);
+  });
+
+  test("refuses an OC_SANDBOX_RUN that is relative, climbs with .., or lies outside the checkout and the temp folder", async () => {
+    const port = await freePort();
+    const refused: Array<[string, string]> = [
+      ["relative/run", "must be an absolute path"],
+      [`${dir}/run/../../../../elsewhere`, "must not contain . or .. components"],
+      [`${dir}/run/./x`, "must not contain . or .. components"],
+      ["/usr/local/oc-sandbox-elsewhere", "must be inside the checkout"],
+      [`${resolve(ROOT, "..")}/oc-sandbox-elsewhere`, "must be inside the checkout"],
+    ];
+    for (const [value, message] of refused) {
+      const result = runSandbox(port, ["--version"], { OC_SANDBOX_RUN: value });
+      expect(result.status, value).toBe(2);
+      expect(result.stderr, value).toContain(message);
+      expect(result.stdout, value).toBe("");
+      expect(existsSync(value), `${value} was created`).toBe(false);
+    }
+    // Nothing was started for a refused run.
     expect(await listening(port)).toBe(false);
   });
 
