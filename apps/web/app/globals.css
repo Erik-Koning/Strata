@@ -102,6 +102,11 @@ h3 {
   outline-offset: 2px;
   border-radius: 6px;
 }
+/* A block that scrolls (components/scroll-region.tsx) takes focus; its ring goes inside its edge so the card around it
+   can't clip it. Unlayered, like the rule above, or the rule above wins. */
+.scroll-region:focus-visible {
+  outline-offset: -2px;
+}
 
 @layer components {
   .eyebrow {

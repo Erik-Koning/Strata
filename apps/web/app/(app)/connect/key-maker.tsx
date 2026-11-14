@@ -2,6 +2,7 @@
 import { KeyRound, ShieldAlert } from "lucide-react";
 import { useActionState } from "react";
 import { CopyButton } from "../../../components/copy.tsx";
+import { ScrollRegion } from "../../../components/scroll-region.tsx";
 import { type KeyState, makeKey } from "./actions.ts";
 
 export function KeyMaker({ origin }: { origin: string }) {
@@ -28,7 +29,13 @@ export function KeyMaker({ origin }: { origin: string }) {
             <ShieldAlert size={16} aria-hidden /> Copy it now: “{state.name}” is shown only this once.
           </p>
           <div className="mt-3 flex items-center gap-2 rounded-[10px] border border-line bg-surface py-1.5 pr-1.5 pl-3">
-            <code className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap font-mono text-[13px]">{state.key}</code>
+            <ScrollRegion
+              as="code"
+              label="Your new key"
+              className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap font-mono text-[13px]"
+            >
+              {state.key}
+            </ScrollRegion>
             <CopyButton text={state.key} label="Copy key" />
           </div>
           <p className="mt-4 mb-2 text-[14px] text-ink-2">
