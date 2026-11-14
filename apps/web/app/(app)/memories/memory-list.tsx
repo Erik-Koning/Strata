@@ -121,13 +121,15 @@ export function MemoryList({ rows }: { rows: MemoryRow[] }) {
               key={m.id}
               className={`grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-2 px-4 py-4 sm:grid-cols-[auto_minmax(0,1fr)_auto] ${m.status === "candidate" ? "bg-amber-soft/40" : ""}`}
             >
-              <input
-                type="checkbox"
-                className="mt-1 size-4 flex-none accent-[var(--accent)]"
-                checked={selected.has(m.id)}
-                onChange={() => toggle(m.id)}
-                aria-label={`Select: ${m.text.slice(0, 60)}`}
-              />
+              <label className="check-hit mt-[-10px]">
+                <input
+                  type="checkbox"
+                  className="size-4 accent-[var(--accent)]"
+                  checked={selected.has(m.id)}
+                  onChange={() => toggle(m.id)}
+                  aria-label={`Select: ${m.text.slice(0, 60)}`}
+                />
+              </label>
               <div className="min-w-0 flex-1">
                 <p className="whitespace-pre-wrap text-[15px] leading-relaxed">{m.text}</p>
                 <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
@@ -150,7 +152,7 @@ export function MemoryList({ rows }: { rows: MemoryRow[] }) {
                 {m.status === "candidate" ? (
                   <button
                     type="button"
-                    className="btn btn-sm min-h-11 sm:min-h-8"
+                    className="btn btn-sm"
                     disabled={pending}
                     onClick={() => start(async () => void (await changeStatus(m.id, "active")))}
                   >
@@ -159,7 +161,7 @@ export function MemoryList({ rows }: { rows: MemoryRow[] }) {
                 ) : m.status === "archived" ? (
                   <button
                     type="button"
-                    className="btn btn-quiet btn-sm min-h-11 sm:min-h-8"
+                    className="btn btn-quiet btn-sm"
                     disabled={pending}
                     onClick={() => start(async () => void (await changeStatus(m.id, "active")))}
                   >
@@ -168,18 +170,14 @@ export function MemoryList({ rows }: { rows: MemoryRow[] }) {
                 ) : m.status === "active" ? (
                   <button
                     type="button"
-                    className="btn btn-quiet btn-sm min-h-11 sm:min-h-8"
+                    className="btn btn-quiet btn-sm"
                     disabled={pending}
                     onClick={() => start(async () => void (await changeStatus(m.id, "archived")))}
                   >
                     <Archive size={14} aria-hidden /> Archive
                   </button>
                 ) : null}
-                <button
-                  type="button"
-                  className="btn btn-quiet btn-sm min-h-11 text-danger sm:min-h-8"
-                  onClick={() => askForget([m.id])}
-                >
+                <button type="button" className="btn btn-quiet btn-sm text-danger" onClick={() => askForget([m.id])}>
                   <Trash2 size={14} aria-hidden /> Forget
                 </button>
               </div>

@@ -19,7 +19,7 @@ export function KeyMaker({ origin }: { origin: string }) {
           </label>
           <input id="key-name" name="name" className="input" placeholder="MacBook · Claude Code" maxLength={60} />
         </div>
-        <button type="submit" className="btn btn-primary min-h-[42px]" disabled={pending}>
+        <button type="submit" className="btn btn-primary btn-field" disabled={pending}>
           <KeyRound size={16} aria-hidden /> {pending ? "Making…" : "Make a key"}
         </button>
       </form>
