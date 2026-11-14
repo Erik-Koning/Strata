@@ -1,5 +1,5 @@
 // The durable outbox and capture: what's written, when it's sent, and that each event reaches the API exactly once.
-import { copyFileSync, mkdtempSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { MemoryEvent } from "@strata/contracts";
@@ -8,7 +8,7 @@ import { type ApiFailure, makeApi } from "../api.ts";
 import type { Config } from "../config.ts";
 import type { MemoryContext } from "../context.ts";
 import * as mod from "../index.ts";
-import { DEAD, makeOutbox, OUTBOX, type Outbox } from "../outbox.ts";
+import { DEAD, DISPOSE_MS, makeOutbox, OUTBOX, type Outbox } from "../outbox.ts";
 import { openStore } from "../store.ts";
 import { duplicates, type FakeApi, freePort, startFakeApi, TOKEN } from "./fake-api.ts";
 import { startHost } from "./host.ts";
@@ -167,6 +167,23 @@ describe("flush", () => {
     expect(await outbox.flush()).toMatchObject({ sent: 1, dead: 1, left: 0 });
   });
 
+  it("passes over an entry it can't read at all, delivers the rest, and finishes", async () => {
+    fake = await startFakeApi();
+    const { outbox, ctx } = outboxFor(fake.url);
+    // A folder where an event file should be: listed under "ob:", but never readable (and never removable by delete).
+    const key = `${OUTBOX}00000000000000000000000000`;
+    mkdirSync(join(ctx.store.dir, key.replace(":", "%3a")));
+    expect(ctx.store.keys(OUTBOX)).toEqual([key]);
+    outbox.enqueue(prompt(1));
+    outbox.enqueue(prompt(2));
+    const result = await outbox.flush({ deadlineMs: 2000 });
+    expect(result).toMatchObject({ sent: 2, left: 1 });
+    expect(result.error).toBeUndefined();
+    expect(fake.events.size).toBe(2);
+    // And again, without the deadline: it still ends.
+    expect(await outbox.flush()).toMatchObject({ sent: 0, left: 1 });
+  });
+
   it("runs one flusher at a time: in this process, and across processes by a lock", async () => {
     fake = await startFakeApi();
     const home = tempHome();
@@ -190,6 +207,23 @@ describe("flush", () => {
     expect(Date.now() - started).toBeLessThan(2000);
     expect(result).toMatchObject({ sent: 0, left: 1 });
   });
+
+  it("shuts down within its deadline even while a flush is stuck on an API that never answers", async () => {
+    fake = await startFakeApi();
+    fake.mode = "hang";
+    const { outbox, ctx } = outboxFor(fake.url);
+    outbox.enqueue(prompt(1));
+    // The timer's flush: no deadline of its own beyond the call's limit.
+    const inFlight = outbox.flush();
+    const started = Date.now();
+    await outbox.dispose();
+    const took = Date.now() - started;
+    expect(took).toBeLessThan(DISPOSE_MS + 500);
+    expect(took).toBeGreaterThanOrEqual(DISPOSE_MS - 100);
+    // Nothing was acknowledged, so the event is still on disk for the next start.
+    expect(ctx.store.keys(OUTBOX)).toHaveLength(1);
+    await inFlight;
+  }, 15_000);
 });
 
 describe("capture through the fake host", () => {

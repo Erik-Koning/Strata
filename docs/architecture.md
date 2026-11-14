@@ -141,10 +141,12 @@ follows a redirect (one fails open, so the body never reaches another host), sen
 **Capture and the outbox** (`outbox.ts`, the Claude Code client's design). Each event is redacted (the contracts'
 `redactDeep`), checked against `MemoryEvent`, and written to the store as `ob:<ulid>`; the ulid is its id and its
 idempotency key. Nothing touches the network on a turn's path: the flush runs on a 5 s timer (unref'd), unawaited when a
-session goes idle, and at `dispose` (backoff or not, for at most 3 s; what's left goes at the next start). It sends
+session goes idle, and at `dispose` (backoff or not, and at most 3 s in all, a flush already under way included; what's
+left goes at the next start). It sends
 batches of 100 to `POST /api/memory/events` (5 s each), deletes only what came back 202, backs off 1 s, 2 s, 4 s … up to
 5 min while the API is down (the state is `bo:state`, so it survives a restart), and sets aside as `dead:<ulid>` an event
-the API refuses (400, 413, 422; the batch is split to find it) or a file it can't read. One flusher at a time: a promise
+the API refuses (400, 413, 422; the batch is split to find it) or a file that isn't a valid event. An entry it can't read
+at all (a folder, no permission) is passed over and left in place, so it never stops the flush. One flusher at a time: a promise
 in the process, `flush.lock` in the plugin's folder across processes (taken over after a minute). What's captured:
 
 | Source                                               | Event                                                                           |

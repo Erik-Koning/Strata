@@ -106,6 +106,26 @@ function remember<K, V>(map: Map<K, V>, key: K, value: V, max: number): void {
   }
 }
 
+// Waits for the promise, or for ms, whichever is first; never keeps the process up.
+async function within(promise: Promise<unknown>, ms: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const elapsed = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, Math.max(0, ms));
+    timer.unref?.();
+  });
+  try {
+    await Promise.race([
+      promise.then(
+        () => undefined,
+        () => undefined,
+      ),
+      elapsed,
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function takeLock(dir: string, now: number): (() => void) | null {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const lock = join(dir, "flush.lock");
@@ -218,14 +238,23 @@ export function makeOutbox(ctx: MemoryContext): Outbox {
     let sent = 0;
     let dead = 0;
     let error: string | undefined;
+    // Entries listed but not readable (a folder, a file without read permission): there's nothing to set aside, so they're
+    // passed over for the rest of this flush and stay where they are. Without this the loop would pick them again forever.
+    const unreadable = new Set<string>();
     try {
       while (budget() > 0) {
-        const keys = store.keys(OUTBOX).slice(0, BATCH);
+        const keys = store
+          .keys(OUTBOX)
+          .filter((key) => !unreadable.has(key))
+          .slice(0, BATCH);
         if (!keys.length) break;
         const batch: { key: string; raw: string; event: MemoryEvent }[] = [];
         for (const key of keys) {
           const raw = store.get(key);
-          if (raw === null) continue;
+          if (raw === null) {
+            unreadable.add(key);
+            continue;
+          }
           let event: MemoryEvent | null = null;
           try {
             const parsed = MemoryEvent.safeParse(JSON.parse(raw));
@@ -289,6 +318,10 @@ export function makeOutbox(ctx: MemoryContext): Outbox {
     }
     store.delete(BACKOFF);
     if (dead) log("warn", `set aside ${dead} event(s) the API refused`, { dead });
+    if (unreadable.size)
+      log("warn", `passed over ${unreadable.size} outbox entr(ies) that can't be read`, {
+        unreadable: unreadable.size,
+      });
     return { sent, dead, left: pending() };
   }
 
@@ -436,12 +469,14 @@ export function makeOutbox(ctx: MemoryContext): Outbox {
       });
     },
     async dispose() {
-      // Shutdown: let a flush already under way finish (each call has its own limit), then send the rest once more,
-      // backoff or not, for at most DISPOSE_MS. What's still unsent stays on disk for the next start.
+      // Shutdown: give a flush already under way the chance to finish, then send the rest once more, backoff or not; all
+      // of it within DISPOSE_MS, whatever the API does. A flush still running at the deadline is left to stop with the
+      // process: it deletes only what was acknowledged, so what's unsent stays on disk for the next start.
       const started = Date.now();
-      if (running) await running;
-      const left = DISPOSE_MS - (Date.now() - started);
-      if (left > 0) await flush({ force: true, deadlineMs: left });
+      const left = (): number => DISPOSE_MS - (Date.now() - started);
+      if (running) await within(running, left());
+      if (running || left() <= 0) return;
+      await within(flush({ force: true, deadlineMs: left() }), left());
     },
   };
 }
