@@ -2,6 +2,7 @@
 import { MEMORY_KINDS, type MemoryKind } from "@strata/contracts";
 import { revalidatePath } from "next/cache";
 import { DEFAULT_ORG } from "../../../server/api-auth.ts";
+import { userActor } from "../../../server/audit.ts";
 import { ApiError } from "../../../server/http.ts";
 import { indexesReady } from "../../../server/indexes.ts";
 import { forgetConfirmed, forgetDryRun } from "../../../server/memory/forget.ts";
@@ -17,7 +18,7 @@ const validIds = (ids: string[]): string[] => ids.filter((id) => /^[a-f0-9]{24}$
 export async function previewForget(ids: string[]) {
   const viewer = await requireViewer();
   const result = await forgetDryRun({
-    actor: { kind: "user", id: viewer.userId, label: viewer.name },
+    actor: userActor(viewer.userId),
     owner: { org: DEFAULT_ORG, user: viewer.userId },
     ids: validIds(ids),
   });
@@ -33,7 +34,7 @@ export async function confirmForget(confirm: string) {
   const viewer = await requireViewer();
   try {
     const result = await forgetConfirmed({
-      actor: { kind: "user", id: viewer.userId, label: viewer.name },
+      actor: userActor(viewer.userId),
       owner: { org: DEFAULT_ORG, user: viewer.userId },
       confirm: String(confirm),
     });
@@ -48,7 +49,7 @@ export async function confirmForget(confirm: string) {
 
 export async function changeStatus(id: string, status: "active" | "archived") {
   const viewer = await requireViewer();
-  const ok = await setStatus(viewer.userId, id, status, { kind: "user", id: viewer.userId, label: viewer.name });
+  const ok = await setStatus(viewer.userId, id, status, userActor(viewer.userId));
   revalidatePath("/memories");
   revalidatePath("/");
   return ok;
@@ -70,7 +71,7 @@ export async function addMemory(prev: AddState, form: FormData): Promise<AddStat
   const kind: MemoryKind = (MEMORY_KINDS as readonly string[]).includes(kindRaw) ? (kindRaw as MemoryKind) : "fact";
   await indexesReady();
   await saveMemory({
-    actor: { kind: "user", id: viewer.userId, label: viewer.name },
+    actor: userActor(viewer.userId),
     scope: { org: DEFAULT_ORG, user: viewer.userId, project: project.slice(0, 200) },
     text,
     kind,
