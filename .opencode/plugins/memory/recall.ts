@@ -12,7 +12,7 @@ import type { HookInput, HookOutput, MemoryContext } from "./context.ts";
 import type { Freeze } from "./freeze.ts";
 
 export interface Recall {
-  // The `chat.message` hook, second part (after capture): ensure the frozen block, then recall for this prompt.
+  // The `chat.message` hook, last part (after capture and freeze.ensure, which index.ts calls): recall for this prompt.
   onUserMessage(input: HookInput<"chat.message">, output: HookOutput<"chat.message">): Promise<void>;
 }
 
