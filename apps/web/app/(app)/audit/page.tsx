@@ -32,7 +32,18 @@ function describe(entry: AuditDoc): { icon: typeof Trash2; text: string; tone: s
         text: `Summarized a session at compaction (${Number(d.messages ?? 0)} messages)`,
       };
     case "memory.promote":
-      return { icon: Archive, tone: "text-ink-2", text: "Changed a memory's status" };
+      return {
+        icon: Sparkles,
+        tone: "text-accent-text",
+        text:
+          d.from === "candidate"
+            ? `Kept a candidate ${String(d.kind ?? "memory")}, so it's recalled now`
+            : d.from === "archived"
+              ? `Restored an archived ${String(d.kind ?? "memory")}`
+              : d.from === "active"
+                ? `Kept a ${String(d.kind ?? "memory")}, starting its expiry over`
+                : "Changed a memory's status",
+      };
     case "memory.supersede":
       return {
         icon: Layers,
@@ -50,9 +61,11 @@ function describe(entry: AuditDoc): { icon: typeof Trash2; text: string; tone: s
         icon: Archive,
         tone: "text-ink-2",
         text:
-          d.reason === "superseded"
-            ? "Archived a near-duplicate a month after it was superseded"
-            : `Archived ${d.was === "candidate" ? "a candidate nobody kept" : "a memory"} that reached its expiry`,
+          d.reason === "manual"
+            ? `Archived ${d.from === "candidate" ? "a candidate" : `a ${String(d.kind ?? "memory")}`}`
+            : d.reason === "superseded"
+              ? "Archived a near-duplicate a month after it was superseded"
+              : `Archived ${d.was === "candidate" ? "a candidate nobody kept" : "a memory"} that reached its expiry`,
       };
     case "key.create":
       return { icon: KeyRound, tone: "text-accent-text", text: `Made the API key “${String(d.name ?? "")}”` };
@@ -71,7 +84,7 @@ export default async function AuditPage() {
       <PageHeader
         eyebrow="Audit log"
         title="What changed, and who did it"
-        lede="Every memory saved or forgotten, every summary made at a compaction, every key made or revoked."
+        lede="Every memory saved, kept, archived or forgotten, every summary made at a compaction, every key made or revoked."
       />
       {entries.length ? (
         <ol className="card divide-y divide-line">

@@ -2,6 +2,7 @@
 import { MEMORY_KINDS, MEMORY_STATUSES, type MemoryKind, type MemoryStatus } from "@strata/contracts";
 import { ObjectId } from "mongodb";
 import { DEFAULT_ORG } from "./api-auth.ts";
+import { audit } from "./audit.ts";
 import { type AuditDoc, apiKeys, audits, events, type MemoryDoc, memories } from "./collections.ts";
 import { compareAgain } from "./memory/store.ts";
 
@@ -136,7 +137,14 @@ export async function auditTrail(userId: string, limit = 100): Promise<AuditDoc[
     .toArray();
 }
 
-export async function setStatus(userId: string, id: string, status: "active" | "archived"): Promise<boolean> {
+// Keep (a candidate made active, an archived one restored, or an active one's expiry started over) and a person's
+// Archive, each written to the audit with the status it had and the one it has now.
+export async function setStatus(
+  userId: string,
+  id: string,
+  status: "active" | "archived",
+  actor: AuditDoc["actor"] = { kind: "user", id: userId, label: userId },
+): Promise<boolean> {
   if (!ObjectId.isValid(id)) return false;
   const before = await memories().findOneAndUpdate(
     { _id: new ObjectId(id), "scope.org": DEFAULT_ORG, "scope.user": userId },
@@ -148,9 +156,21 @@ export async function setStatus(userId: string, id: string, status: "active" | "
         updatedAt: new Date(),
       },
     },
-    { projection: { _id: 1, scope: 1 } },
+    { projection: { _id: 1, scope: 1, status: 1, kind: 1, trust: 1 } },
   );
   if (!before) return false;
+  await audit({
+    actor,
+    action: status === "active" ? "memory.promote" : "memory.archive",
+    targetIds: [before._id.toHexString()],
+    scope: before.scope,
+    detail: {
+      from: before.status,
+      to: status,
+      kind: before.kind,
+      ...(status === "active" ? { trustWas: before.trust } : { reason: "manual" }),
+    },
+  });
   // And the newer candidates near it, which it may now supersede.
   if (status === "active") await compareAgain(before);
   return true;
