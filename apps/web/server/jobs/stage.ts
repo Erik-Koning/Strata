@@ -25,3 +25,6 @@ export interface Stage {
 }
 
 export const NOTHING: StageResult = { processed: 0, changed: 0, changedIds: [] };
+
+// Who the audit log says made a job's changes.
+export const RUNNER = { kind: "service" as const, id: "jobs", label: "jobs runner" };

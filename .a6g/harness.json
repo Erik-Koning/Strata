@@ -1,0 +1,108 @@
+{
+  "e2e": {
+    "config": "playwright.config.ts",
+    "timeoutMin": 20
+  },
+  "auth": {
+    "project": "auth",
+    "states": {
+      "member": "e2e/.auth/member.json",
+      "member2": "e2e/.auth/member2.json",
+      "tester": "e2e/.auth/tester.json"
+    }
+  },
+  "pages": [
+    {
+      "id": "sign-in",
+      "path": "/sign-in",
+      "refuses": [
+        "member"
+      ]
+    },
+    {
+      "id": "sign-up",
+      "path": "/sign-up",
+      "refuses": [
+        "member"
+      ]
+    },
+    {
+      "id": "overview",
+      "path": "/",
+      "as": "member",
+      "refuses": [
+        "signed-out"
+      ],
+      "mask": [
+        "time",
+        "aside .truncate",
+        "section[aria-label='At a glance'] > :nth-child(3) .tabular-nums",
+        "section[aria-label='At a glance'] > :nth-child(4) .tabular-nums"
+      ]
+    },
+    {
+      "id": "memories",
+      "path": "/memories",
+      "as": "member",
+      "refuses": [
+        "signed-out"
+      ],
+      "mask": [
+        "time",
+        "aside .truncate"
+      ]
+    },
+    {
+      "id": "memories-candidates",
+      "path": "/memories?status=candidate",
+      "as": "member",
+      "refuses": [
+        "signed-out"
+      ],
+      "mask": [
+        "time",
+        "aside .truncate"
+      ]
+    },
+    {
+      "id": "memories-search",
+      "path": "/memories?q=pnpm&kind=preference",
+      "as": "member",
+      "refuses": [
+        "signed-out"
+      ],
+      "mask": [
+        "time",
+        "aside .truncate"
+      ]
+    },
+    {
+      "id": "audit",
+      "path": "/audit",
+      "as": "member",
+      "refuses": [
+        "signed-out"
+      ],
+      "mask": [
+        "time",
+        "aside .truncate"
+      ]
+    },
+    {
+      "id": "connect",
+      "path": "/connect",
+      "as": "member",
+      "refuses": [
+        "signed-out"
+      ],
+      "mask": [
+        "time",
+        "aside .truncate",
+        "main code",
+        "main .kbd",
+        "section[aria-labelledby='keys-title'] .font-mono"
+      ]
+    }
+  ],
+  "schemes": {}
+}

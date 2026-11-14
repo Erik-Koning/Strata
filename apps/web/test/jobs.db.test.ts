@@ -11,7 +11,7 @@ process.env.MEMORY_API_TOKEN = "test-service-token-0123456789abcdef";
 process.env.MEMORY_AI_PROVIDER = "stub";
 
 const { postRun } = await import("../server/jobs/route.ts");
-const { runPipeline, STAGES } = await import("../server/jobs/runner.ts");
+const { runPipeline, STAGES, stageFailed } = await import("../server/jobs/runner.ts");
 const { acquire, release } = await import("../server/jobs/lock.ts");
 const { postEvents } = await import("../server/memory/routes.ts");
 const { db, closeMongo } = await import("../server/db.ts");
@@ -79,8 +79,13 @@ describe("a run", () => {
     const body = JobRunResponse.parse(await res.json());
     expect(body.status).toBe("ok");
     expect(body.stages.extract).toMatchObject({ processed: 3, changed: 2 });
-    for (const stage of ["dedupe", "embed", "summarize", "score", "policy"] as const)
+    // Extract embeds as it makes each memory, so embed finds nothing; dedupe compares the two and keeps both.
+    expect(body.stages.dedupe).toMatchObject({ processed: 2, changed: 0 });
+    for (const stage of ["embed", "summarize"] as const)
       expect(body.stages[stage]).toMatchObject({ processed: 0, changed: 0 });
+    // Score sets each new memory's confidence by its rules, and policy its expiry.
+    expect(body.stages.score).toMatchObject({ processed: 2, changed: 2 });
+    expect(body.stages.policy).toMatchObject({ processed: 2, changed: 2 });
 
     // The same rules as on ingest: the user's own words are active, the assistant's a candidate.
     const user = await memories().findOne({ text: "The API returns money in cents." });
@@ -101,7 +106,8 @@ describe("a run", () => {
     const before = await memories().countDocuments();
     const auditsBefore = await audits().countDocuments({ action: "job.run" });
     const body = JobRunResponse.parse(await (await run()).json());
-    expect(body.stages.extract).toMatchObject({ processed: 0, changed: 0 });
+    for (const stage of ["extract", "dedupe", "embed", "summarize", "score", "policy"] as const)
+      expect(body.stages[stage]).toMatchObject({ processed: 0, changed: 0 });
     expect(await memories().countDocuments()).toBe(before);
     // A run that changed nothing leaves no audit entry, only its run record.
     expect(await audits().countDocuments({ action: "job.run" })).toBe(auditsBefore);
@@ -154,9 +160,59 @@ describe("a run", () => {
       },
     });
     expect(result?.status).toBe("failed");
-    expect(result?.errors).toEqual([{ stage: "embed", message: "embedding service down" }]);
+    // The run record and the response name the stage; what it threw goes only to the server log.
+    expect(result?.errors).toEqual([{ stage: "embed", message: stageFailed("embed") }]);
+    expect(result?.stages.embed?.error).toBe(stageFailed("embed"));
+    expect(JSON.stringify(await jobRuns().findOne({ _id: result?._id }))).not.toContain("embedding service down");
     expect(result?.stages.policy).toMatchObject({ processed: 0, changed: 0 });
     expect(await jobRuns().findOne({ _id: result?._id })).toMatchObject({ status: "failed" });
+  });
+});
+
+describe("what a crash leaves", () => {
+  it("skips an event extract fails on, reads the rest, and leaves it after a few tries", async () => {
+    const bad = stored("prompt", { role: "user", text: "Remember that this one fails." });
+    const good = stored("prompt", { role: "user", text: "Remember that the queue is FIFO." });
+    await events().insertMany([bad, good]);
+    const { extractEvents, EXTRACT_ATTEMPTS } = await import("../server/jobs/extract.ts");
+    // The database refuses the one memory: what a bad document or a dropped connection looks like to extract.
+    const proto = Object.getPrototypeOf(memories());
+    const original = proto.insertOne;
+    proto.insertOne = function (this: unknown, doc: { text?: string }, ...rest: unknown[]) {
+      if (doc?.text === "This one fails.") return Promise.reject(new Error("write refused"));
+      return original.call(this, doc, ...rest);
+    };
+    try {
+      for (let attempt = 1; attempt <= EXTRACT_ATTEMPTS; attempt++) {
+        const result = await extractEvents({ id: { $in: [bad.id, good.id] } }, 10);
+        if (attempt === 1) expect(result).toMatchObject({ processed: 2, changed: 1 });
+        const after = await events().findOne({ id: bad.id });
+        expect(after).toMatchObject({ extractAttempts: attempt, claimedAt: null });
+        expect(Boolean(after?.processedAt)).toBe(attempt === EXTRACT_ATTEMPTS);
+      }
+      expect(await events().findOne({ id: bad.id })).toMatchObject({ extractFailedAt: expect.any(Date) });
+      expect(await extractEvents({ id: bad.id }, 10)).toMatchObject({ processed: 0 });
+    } finally {
+      proto.insertOne = original;
+    }
+    expect(await memories().findOne({ text: "The queue is FIFO." })).toMatchObject({ status: "active" });
+    expect(await memories().findOne({ text: "This one fails." })).toBeNull();
+  });
+
+  it("marks a run that died while running as failed, on the next run", async () => {
+    const dead = new ObjectId();
+    await jobRuns().insertOne({
+      _id: dead,
+      trigger: "interval",
+      startedAt: new Date(Date.now() - 60 * 60_000),
+      finishedAt: null,
+      status: "running",
+      stages: {},
+      errors: [],
+    });
+    expect((await run()).status).toBe(200);
+    expect(await jobRuns().findOne({ _id: dead })).toMatchObject({ status: "failed", abandoned: true });
+    expect(await jobRuns().countDocuments({ status: "running" })).toBe(0);
   });
 });
 

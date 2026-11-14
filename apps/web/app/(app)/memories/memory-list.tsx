@@ -1,9 +1,9 @@
 "use client";
 import type { MemoryStatus } from "@strata/contracts";
 // The memories, with what each one is and where it came from in view, and forgetting done deliberately: what goes
-// (the memories, the summaries made from them, the events they came from) is counted and shown before anything is
-// removed, and the person confirms once.
-import { Archive, CheckCircle2, LoaderCircle, Trash2, X } from "lucide-react";
+// (the memories, the summaries made from them, and their words in the captured events) is counted and shown before
+// anything changes, and the person confirms once.
+import { Archive, CheckCircle2, LoaderCircle, RotateCcw, Trash2, X } from "lucide-react";
 import { useRef, useState, useTransition } from "react";
 import { KindChip, StatusChip } from "../../../components/chips.tsx";
 import { Ago } from "../../../components/time.tsx";
@@ -23,13 +23,16 @@ export interface MemoryRow {
 }
 
 type Counts = { memories: number; summaries: number; events: number };
+type Preview = Counts & { confirm: string | null };
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 
 export function MemoryList({ rows }: { rows: MemoryRow[] }) {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [targets, setTargets] = useState<string[]>([]);
-  const [counts, setCounts] = useState<Counts | null>(null);
+  const [counts, setCounts] = useState<Preview | null>(null);
+  // Set when a confirm had lapsed (or was spent) and the dialog counted again: the person checks the new counts.
+  const [recounted, setRecounted] = useState(false);
   const [done, setDone] = useState<Counts | null>(null);
   const [pending, start] = useTransition();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -46,18 +49,34 @@ export function MemoryList({ rows }: { rows: MemoryRow[] }) {
   const askForget = (ids: string[]) => {
     setTargets(ids);
     setCounts(null);
+    setRecounted(false);
     dialog.current?.showModal();
     keep.current?.focus();
     start(async () => setCounts(await previewForget(ids)));
   };
 
-  const doForget = () =>
+  // Forgets what the dialog counted, by the preview's token; if it lapsed, counts again instead of removing anything.
+  // Focus stays in the dialog throughout: Forget keeps it while the request runs (aria-disabled, not disabled, which
+  // would drop it to the page), and a recount hands it to Keep, so the person reads the new counts before going on.
+  const doForget = () => {
+    if (pending || !counts?.confirm) return;
+    const confirm = counts.confirm;
     start(async () => {
-      const result = await confirmForget(targets);
+      const result = await confirmForget(confirm);
+      if (!result.ok) {
+        keep.current?.focus();
+        setCounts(null);
+        setRecounted(true);
+        setCounts(await previewForget(targets));
+        return;
+      }
       dialog.current?.close();
       setSelected(new Set());
       setDone(result);
     });
+  };
+  // The preview found nothing of these in the person's scope (forgotten already, say): Forget stays off, and says why.
+  const nothing = counts !== null && !counts.confirm;
 
   const all = rows.length > 0 && rows.every((r) => selected.has(r.id));
 
@@ -139,7 +158,16 @@ export function MemoryList({ rows }: { rows: MemoryRow[] }) {
                   >
                     <CheckCircle2 size={14} aria-hidden /> Keep
                   </button>
-                ) : (
+                ) : m.status === "archived" ? (
+                  <button
+                    type="button"
+                    className="btn btn-quiet btn-sm"
+                    disabled={pending}
+                    onClick={() => start(async () => void (await changeStatus(m.id, "active")))}
+                  >
+                    <RotateCcw size={14} aria-hidden /> Restore
+                  </button>
+                ) : m.status === "active" ? (
                   <button
                     type="button"
                     className="btn btn-quiet btn-sm"
@@ -148,7 +176,7 @@ export function MemoryList({ rows }: { rows: MemoryRow[] }) {
                   >
                     <Archive size={14} aria-hidden /> Archive
                   </button>
-                )}
+                ) : null}
                 <button type="button" className="btn btn-quiet btn-sm text-danger" onClick={() => askForget([m.id])}>
                   <Trash2 size={14} aria-hidden /> Forget
                 </button>
@@ -169,34 +197,56 @@ export function MemoryList({ rows }: { rows: MemoryRow[] }) {
           </h2>
           {counts ? (
             <>
-              <p className="mt-2 text-[14.5px] text-ink-2">This removes, for good:</p>
+              <p className="mt-2 text-[14.5px] text-ink-2">
+                {nothing ? "Nothing would be removed:" : "This can't be undone:"}
+              </p>
               <ul className="mt-3 grid gap-1.5 text-[14.5px]">
                 <li className="flex justify-between rounded-[8px] bg-surface-2 px-3 py-2">
-                  <span>Memories</span> <span className="font-mono tabular-nums">{counts.memories}</span>
+                  <span>Memories removed</span> <span className="font-mono tabular-nums">{counts.memories}</span>
                 </li>
                 <li className="flex justify-between rounded-[8px] bg-surface-2 px-3 py-2">
-                  <span>Summaries made from them</span>{" "}
+                  <span>Summaries made from them, removed</span>{" "}
                   <span className="font-mono tabular-nums">{counts.summaries}</span>
                 </li>
                 <li className="flex justify-between rounded-[8px] bg-surface-2 px-3 py-2">
-                  <span>Captured events they came from</span>{" "}
+                  <span>Captured events their words are taken from</span>{" "}
                   <span className="font-mono tabular-nums">{counts.events}</span>
                 </li>
               </ul>
-              <p className="mt-3 text-[13.5px] text-ink-3">
-                Sessions already running keep their frozen block until they compact. The audit log records this.
-              </p>
+              {recounted ? (
+                <p role="status" className="mt-3 text-[13.5px] text-ink-2">
+                  That count had expired, so nothing was forgotten yet. These are the counts now.
+                </p>
+              ) : null}
+              {nothing ? null : (
+                <p className="mt-3 text-[13.5px] text-ink-3">
+                  Sessions already running keep their frozen block until they compact. The audit log records this.
+                </p>
+              )}
             </>
           ) : (
             <p className="mt-3 flex items-center gap-2 text-[14px] text-ink-3">
               <LoaderCircle size={15} className="animate-spin" aria-hidden /> Counting what would go…
             </p>
           )}
+          {nothing ? (
+            <p id="forget-nothing" className="mt-4 text-[13.5px] text-ink-2">
+              Nothing matches in your scope: {targets.length === 1 ? "this memory is" : "these memories are"} already
+              gone, so there's nothing to forget.
+            </p>
+          ) : null}
           <div className="mt-6 flex justify-end gap-2">
             <button ref={keep} type="button" className="btn" onClick={() => dialog.current?.close()}>
               Keep them
             </button>
-            <button type="button" className="btn btn-danger" disabled={!counts || pending} onClick={doForget}>
+            <button
+              type="button"
+              className="btn btn-danger"
+              disabled={!counts?.confirm}
+              aria-disabled={pending || undefined}
+              aria-describedby={nothing ? "forget-nothing" : undefined}
+              onClick={doForget}
+            >
               {pending && counts ? (
                 <LoaderCircle size={15} className="animate-spin" aria-hidden />
               ) : (

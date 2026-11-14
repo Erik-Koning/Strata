@@ -10,7 +10,8 @@ export function KeyMaker({ origin }: { origin: string }) {
     ? JSON.stringify({ env: { MEMORY_API_URL: origin, MEMORY_API_TOKEN: state.key } }, null, 2)
     : null;
   return (
-    <div className="grid gap-4">
+    // minmax(0,1fr), not the implicit auto column: the settings <pre> must scroll inside the step, not widen the page.
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-4">
       <form action={action} className="flex flex-wrap items-end gap-3">
         <div className="min-w-[220px] flex-1">
           <label className="label" htmlFor="key-name">

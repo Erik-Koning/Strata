@@ -162,22 +162,31 @@ describe("compress and forget", () => {
     expect(memory).toBeTruthy();
     const id = memory!._id.toHexString();
 
+    const unconfirmed = await call(postForget, { body: { scope, ids: [id] } });
+    expect(unconfirmed.status).toBe(400);
+    expect((await unconfirmed.json()).error.message).toContain("confirm: run a dry run first");
+
     const preview = await (await call(postForget, { body: { scope, ids: [id], dryRun: true } })).json();
     expect(preview).toMatchObject({ dryRun: true, memories: 1, summaries: 1, events: 1 });
+    expect(preview.confirm).toMatch(/^fc_[a-f0-9]{32}$/);
     expect(await memories().countDocuments({ _id: memory!._id })).toBe(1);
 
-    const done = await (await call(postForget, { body: { scope, ids: [id] } })).json();
+    const done = await (await call(postForget, { body: { scope, confirm: preview.confirm } })).json();
     expect(done).toMatchObject({ dryRun: false, memories: 1, summaries: 1, events: 1 });
     expect(await memories().countDocuments({ _id: memory!._id })).toBe(0);
     expect(await events().countDocuments({ id: e.id })).toBe(0);
     expect(await summaries().countDocuments({ sessionID: "s2" })).toBe(0);
     expect(await audits().countDocuments({ action: "memory.forget", targetIds: id })).toBe(1);
+
+    const again = await call(postForget, { body: { scope, confirm: preview.confirm } });
+    expect(again.status).toBe(409);
+    expect((await again.json()).error.code).toBe("confirm_expired");
   });
 
   it("can't forget another person's memory", async () => {
     const grace = await memories().findOne({ "scope.user": "grace" });
-    const res = await call(postForget, { body: { scope, ids: [grace!._id.toHexString()] } });
-    expect((await res.json()).memories).toBe(0);
+    const res = await call(postForget, { body: { scope, ids: [grace!._id.toHexString()], dryRun: true } });
+    expect(await res.json()).toMatchObject({ memories: 0, confirm: null });
     expect(await memories().countDocuments({ _id: grace!._id })).toBe(1);
   });
 });
