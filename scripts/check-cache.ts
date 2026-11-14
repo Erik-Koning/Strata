@@ -103,7 +103,7 @@ export function readTurnUsage(stdout: string): TurnUsage {
 
 /**
  * The verdict on three turns: pass when turn 3's cache-read tokens are not lower than turn 2's. Turn 2 reading nothing
- * after turn 1 wrote the cache is the break itself (fail); it's inconclusive only when turn 1 wrote nothing either.
+ * after turn 1 wrote or read the cache is the break itself (fail); it's inconclusive only when turn 1 did neither.
  */
 export function verdict(turns: TurnUsage[]): Verdict {
   const lines = ["turn  input  cache-creation  cache-read  output"];
@@ -132,13 +132,15 @@ export function verdict(turns: TurnUsage[]): Verdict {
     };
   }
   const [t1] = turns;
-  if (t2.cacheRead === 0 && t1 && t1.cacheCreation > 0) {
+  if (t2.cacheRead === 0 && t1 && t1.cacheCreation + t1.cacheRead > 0) {
+    // A rerun within the cache's lifetime makes turn 1 a full hit: it reads the cache and writes nothing.
+    const used =
+      t1.cacheCreation > 0
+        ? `wrote ${t1.cacheCreation} tokens to the cache`
+        : `read ${t1.cacheRead} tokens from the cache`;
     return {
       outcome: "fail",
-      lines: [
-        ...lines,
-        `FAIL: turn 1 wrote ${t1.cacheCreation} tokens to the cache and turn 2 read none: bytes sent in turn 1 changed by turn 2.`,
-      ],
+      lines: [...lines, `FAIL: turn 1 ${used} and turn 2 read none: bytes sent in turn 1 changed by turn 2.`],
     };
   }
   if (t2.cacheRead === 0) {
