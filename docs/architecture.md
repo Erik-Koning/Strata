@@ -197,8 +197,15 @@ What each hook means for the cache rules, as OpenCode's code calls it:
   leave synthetic text out of what the user sees, and the model still gets it (OpenCode's plan-mode reminders work the
   same way). A part's id starts with `prt_` and must sort after the user's own.
 - **Compaction.** The hook can't hand OpenCode a finished summary. It can add to the compaction prompt (`context`) or
-  replace it (`prompt`). So Strata's summary goes into `context` and OpenCode's model writes the summary with it; with no
-  answer in 5 s, `context` stays empty and OpenCode compacts as it always does. The frozen block is fetched again here.
+  replace it (`prompt`, never touched). `compaction.ts` reads the session from the local OpenCode server (user and
+  assistant text only: no tools, no synthetic or ignored parts, so recall's own part isn't sent back; each message cut
+  at 8000 characters, the last 400), queues it in the outbox as a `transcript` event, and sends it, redacted, to
+  `POST /api/memory/compress` within what's left of 5 s from the hook's start. A summary goes into `context` inside
+  `<memory-summary>` (at most 8000 characters) and OpenCode's model writes the summary with it; with no answer in time,
+  no summary, or no text in the session, `context` stays empty and OpenCode compacts as it always does. Side by side,
+  `freeze.refresh` fetches the frozen block again (800 ms): the one place it's re-fetched, since the cache rebuilds
+  here anyway. Every request after it sends the new block byte for byte until the next compaction, after a restart
+  too; a failed fetch keeps the block the session had (`test/compaction.test.ts`).
 - **Tools.** `args` is a zod raw shape made with `tool.schema` (the plugin package's own zod 4.1.8, not the contracts');
   `execute(args, context)` gets `{ sessionID, messageID, agent, directory, worktree, abort, metadata(), ask() }` and
   returns a string or `{ title?, output, metadata?, attachments? }`. The tool list is fixed at load.

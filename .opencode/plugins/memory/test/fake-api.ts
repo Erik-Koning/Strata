@@ -25,8 +25,12 @@ export interface FakeApi {
   events: Map<string, MemoryEvent>;
   frozen: MemoryHit[];
   recalled: MemoryHit[];
+  // What POST /api/memory/compress answers with (null: the API had no summary).
+  summary: string | null;
   // "up" answers; "fail" answers 500 to everything; "hang" never answers; "garbage" answers 200 with a wrong shape.
   mode: "up" | "fail" | "hang" | "garbage";
+  // Milliseconds to wait before answering a path (e.g. "/api/memory/recall"): a slow API, one route at a time.
+  delays: Record<string, number>;
   close(): Promise<void>;
 }
 
@@ -48,6 +52,7 @@ async function readBody(req: IncomingMessage): Promise<unknown> {
 
 export async function startFakeApi(port = 0): Promise<FakeApi> {
   const hanging = new Set<ServerResponse>();
+  const waits = new Set<ReturnType<typeof setTimeout>>();
   const api: FakeApi = {
     url: "",
     port: 0,
@@ -56,7 +61,9 @@ export async function startFakeApi(port = 0): Promise<FakeApi> {
     events: new Map(),
     frozen: [],
     recalled: [],
+    summary: "A summary.",
     mode: "up",
+    delays: {},
     close: async () => undefined,
   };
   const send = (res: ServerResponse, status: number, body: unknown): void => {
@@ -74,6 +81,19 @@ export async function startFakeApi(port = 0): Promise<FakeApi> {
         client: req.headers["x-memory-client"] as string,
         authorization: req.headers.authorization,
       });
+      const delay = api.delays[url.pathname];
+      if (delay) {
+        hanging.add(res);
+        await new Promise<void>((done) => {
+          const timer = setTimeout(() => {
+            waits.delete(timer);
+            done();
+          }, delay);
+          waits.add(timer);
+        });
+        hanging.delete(res);
+        if (res.destroyed) return;
+      }
       if (api.mode === "hang") {
         hanging.add(res);
         return;
@@ -101,7 +121,7 @@ export async function startFakeApi(port = 0): Promise<FakeApi> {
         case "POST /api/memory/recall":
           return send(res, 200, { memories: api.recalled });
         case "POST /api/memory/compress":
-          return send(res, 200, { summary: "A summary." });
+          return send(res, 200, { summary: api.summary });
         case "POST /api/memory/save": {
           const { text, kind } = body as { text: string; kind?: string };
           return send(res, 201, { memory: { _id: "6750a00000000000000000ff", kind: kind ?? "fact", text } });
@@ -128,6 +148,7 @@ export async function startFakeApi(port = 0): Promise<FakeApi> {
     port: actual,
     close: () =>
       new Promise<void>((done) => {
+        for (const timer of waits) clearTimeout(timer);
         for (const res of hanging) res.destroy();
         server.closeAllConnections();
         server.close(() => done());
