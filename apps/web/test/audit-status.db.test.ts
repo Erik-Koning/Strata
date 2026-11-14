@@ -2,6 +2,7 @@
 // dropped afterwards: each writes one audit entry naming the memory, who did it, and the status it had and has now;
 // archiving what is already archived writes nothing; someone else's memory changes nothing and writes nothing. A person
 // is kept in the audit by their id and the label "you", never their display name, whatever label a caller passes.
+// Only the moves the page offers go through: a superseded memory, a candidate archived or any other status is refused.
 import { randomBytes } from "node:crypto";
 import { ObjectId } from "mongodb";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -109,6 +110,25 @@ describe("Keep and Archive on the memories page are audited", () => {
     expect(await setStatus("sam", id, "active")).toBe(false);
     expect(await setStatus("lin", "not-an-id", "active")).toBe(false);
     expect(await memories().findOne({ status: "active" })).toBeNull();
+    expect(await audits().countDocuments({})).toBe(0);
+  });
+
+  it("refuses the moves the page doesn't offer: a superseded memory, a candidate archived, a status that isn't one", async () => {
+    const superseded = await add("Indent with two spaces.", "superseded");
+    expect(await setStatus("lin", superseded, "active", actor)).toBe(false);
+    expect(await setStatus("lin", superseded, "archived", actor)).toBe(false);
+    expect((await memories().findOne({ _id: new ObjectId(superseded) }))?.status).toBe("superseded");
+
+    const candidate = await add("Squash before merging.", "candidate");
+    expect(await setStatus("lin", candidate, "archived", actor)).toBe(false);
+    expect((await memories().findOne({ _id: new ObjectId(candidate) }))?.status).toBe("candidate");
+
+    // What a crafted server action call could send: no status but active or archived is ever written.
+    const active = await add("Keep functions short.", "active");
+    for (const status of ["superseded", "candidate", "deleted", "constructor", ""]) {
+      expect(await setStatus("lin", active, status as "active", actor)).toBe(false);
+    }
+    expect((await memories().findOne({ _id: new ObjectId(active) }))?.status).toBe("active");
     expect(await audits().countDocuments({})).toBe(0);
   });
 });

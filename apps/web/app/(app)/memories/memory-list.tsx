@@ -3,7 +3,7 @@ import type { MemoryStatus } from "@strata/contracts";
 // The memories, with what each one is and where it came from in view, and forgetting done deliberately: what goes
 // (the memories, the summaries made from them, and their words in the captured events) is counted and shown before
 // anything changes, and the person confirms once.
-import { Archive, CheckCircle2, LoaderCircle, Trash2, X } from "lucide-react";
+import { Archive, CheckCircle2, LoaderCircle, RotateCcw, Trash2, X } from "lucide-react";
 import { useRef, useState, useTransition } from "react";
 import { KindChip, StatusChip } from "../../../components/chips.tsx";
 import { Ago } from "../../../components/time.tsx";
@@ -156,7 +156,16 @@ export function MemoryList({ rows }: { rows: MemoryRow[] }) {
                   >
                     <CheckCircle2 size={14} aria-hidden /> Keep
                   </button>
-                ) : (
+                ) : m.status === "archived" ? (
+                  <button
+                    type="button"
+                    className="btn btn-quiet btn-sm min-h-11 sm:min-h-8"
+                    disabled={pending}
+                    onClick={() => start(async () => void (await changeStatus(m.id, "active")))}
+                  >
+                    <RotateCcw size={14} aria-hidden /> Restore
+                  </button>
+                ) : m.status === "active" ? (
                   <button
                     type="button"
                     className="btn btn-quiet btn-sm min-h-11 sm:min-h-8"
@@ -165,7 +174,7 @@ export function MemoryList({ rows }: { rows: MemoryRow[] }) {
                   >
                     <Archive size={14} aria-hidden /> Archive
                   </button>
-                )}
+                ) : null}
                 <button
                   type="button"
                   className="btn btn-quiet btn-sm min-h-11 text-danger sm:min-h-8"

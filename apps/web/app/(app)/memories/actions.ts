@@ -49,6 +49,8 @@ export async function confirmForget(confirm: string) {
 
 export async function changeStatus(id: string, status: "active" | "archived") {
   const viewer = await requireViewer();
+  // A server action takes whatever a crafted call sends: only the two statuses the page offers get through.
+  if (status !== "active" && status !== "archived") return false;
   const ok = await setStatus(viewer.userId, id, status, userActor(viewer.userId));
   revalidatePath("/memories");
   revalidatePath("/");

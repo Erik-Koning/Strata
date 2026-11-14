@@ -137,6 +137,12 @@ export async function auditTrail(userId: string, limit = 100): Promise<AuditDoc[
     .toArray();
 }
 
+// The statuses a person may move a memory to, each from the statuses it may start at.
+const STATUS_FROM: Record<"active" | "archived", MemoryStatus[]> = {
+  active: ["candidate", "archived", "active"],
+  archived: ["active", "archived"],
+};
+
 // Keep (a candidate made active, an archived one restored, or an active one's expiry started over) and a person's
 // Archive, each written to the audit with the status it had and the one it has now.
 export async function setStatus(
@@ -146,8 +152,11 @@ export async function setStatus(
   actor: AuditDoc["actor"] = userActor(userId),
 ): Promise<boolean> {
   if (!ObjectId.isValid(id)) return false;
+  if (!Object.hasOwn(STATUS_FROM, status)) return false;
+  const from = STATUS_FROM[status];
   const before = await memories().findOneAndUpdate(
-    { _id: new ObjectId(id), "scope.org": DEFAULT_ORG, "scope.user": userId },
+    // Only the moves the page offers: a superseded memory stays superseded, and a candidate is kept, never archived.
+    { _id: new ObjectId(id), "scope.org": DEFAULT_ORG, "scope.user": userId, status: { $in: from } },
     // Kept (or restored): dedupe compares it again (dedupedModel cleared), now as an active memory.
     {
       $set: {
