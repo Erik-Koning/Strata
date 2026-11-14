@@ -1,7 +1,8 @@
 // Keep and Archive on the memories page (setStatus) against MongoDB, on a database of its own on MONGODB_URI's server,
 // dropped afterwards: each writes one audit entry naming the memory, who did it, and the status it had and has now;
-// someone else's memory changes nothing and writes nothing.
+// archiving what is already archived writes nothing; someone else's memory changes nothing and writes nothing.
 import { randomBytes } from "node:crypto";
+import { ObjectId } from "mongodb";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 const name = `am_auditstatus_${process.env.A6G_NAMESPACE?.replace(/[^a-z0-9]/gi, "_") ?? randomBytes(4).toString("hex")}`;
@@ -78,6 +79,20 @@ describe("Keep and Archive on the memories page are audited", () => {
       action: "memory.promote",
       actor: { kind: "user", id: "lin" },
       detail: { from: "archived", to: "active" },
+    });
+  });
+
+  it("archiving a memory that's already archived writes nothing; keeping an active one is still audited", async () => {
+    const archived = await add("Prefer named exports.", "archived");
+    expect(await setStatus("lin", archived, "archived", actor)).toBe(true);
+    expect(await audits().countDocuments({ targetIds: archived })).toBe(0);
+    expect((await memories().findOne({ _id: new ObjectId(archived) }))?.status).toBe("archived");
+
+    const active = await add("Run the linter before committing.", "active");
+    expect(await setStatus("lin", active, "active", actor)).toBe(true);
+    expect(await audits().findOne({ targetIds: active })).toMatchObject({
+      action: "memory.promote",
+      detail: { from: "active", to: "active" },
     });
   });
 

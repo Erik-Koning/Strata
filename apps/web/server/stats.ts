@@ -159,6 +159,9 @@ export async function setStatus(
     { projection: { _id: 1, scope: 1, status: 1, kind: 1, trust: 1 } },
   );
   if (!before) return false;
+  // Archive on a memory that's already archived changes nothing worth recording. Keep on an active memory does:
+  // it restarts the memory's expiry, so it stays audited.
+  if (before.status === "archived" && status === "archived") return true;
   await audit({
     actor,
     action: status === "active" ? "memory.promote" : "memory.archive",
