@@ -55,8 +55,25 @@ policy), one file each, under a lock, recording each run in `job_runs` and what 
 development `instrumentation.ts` runs it every `JOBS_INTERVAL_MS` (30 s; 0 turns it off); in production the host's
 cron calls the route. Extract runs inline on ingest too (the same function), so the stage only picks up what that missed.
 
-Still to build, in the brief's order: dedupe beyond identical text and real embeddings (#15), summarize, score and
-policy (#16), which fill the runner's placeholder stages, and the real AI providers behind `server/ai/provider.ts`.
+Each stage reads at most 500 documents a run (the lock's 10-minute lease isn't renewed, so runs stay short), and a
+stage that fails is recorded with a fixed message (`The embed stage failed; …`); what it threw goes only to the server
+log.
+
+- **Dedupe** (`jobs/dedupe.ts`): each live memory, oldest first, against the older candidate and active memories of
+  exactly its scope, by the cosine similarity of their embeddings (computed in the app, exactly: the vector index sees
+  new writes a moment late, and a pair it missed would never be compared again). At or above the provider's
+  `duplicateCosine` (0.85 for the stub: a rewording passes, "money in cents" / "money in dollars" doesn't) the newer
+  one is `superseded`, its `supersedes` naming the memory kept, which gains 0.05 confidence (to 0.99 at most). The
+  nearest older active memory is kept; a candidate never takes an active memory's place (an active memory near an older
+  candidate supersedes the candidate), and two candidates are left for a person. Nothing is deleted, provenance stays on
+  both, and each is audited (`memory.supersede`, with the similarity and threshold). `dedupedModel` marks a memory
+  compared, once per embedding model, so a second run changes nothing.
+- **Embed** (`jobs/embed.ts`): every candidate or active memory whose `embeddingModel` (`stub/256`) isn't the current
+  provider's is embedded again, 64 texts a call. `addMemory` embeds as it makes a memory, so this catches a provider
+  change; a memory waiting for it is deduped on the run after.
+
+Still to build: summarize, score and policy (#16), which fill the runner's placeholder stages, and the real AI
+providers behind `server/ai/provider.ts` (each with its own `duplicateCosine`).
 
 ## The Claude Code client, and the cache
 
