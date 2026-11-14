@@ -2,12 +2,14 @@
 // A time as people read it ("3 h ago"), with the exact time, in the viewer's zone, on hover or focus.
 // The server doesn't know the viewer's locale or zone, so the first render (on the server and in hydration) shows
 // the same fixed UTC text on both sides; the viewer's own relative and exact times replace it after mount.
-// The time takes focus so the exact time can be seen without a mouse: on focus (Tab, or a tap on a phone) the relative
-// text gives way to it in place (a floating tooltip would be clipped by the cards it sits in).
-// Its own classes, whatever the caller adds: self-start, so as a stretched flex item it keeps its own height;
-// on phones a 44 px tap area made of padding cancelled by negative margin, so the layout doesn't move; and the focus
-// ring drawn on the visible text, not on that tap area (important, to beat the global :focus-visible ring).
-import { useEffect, useState } from "react";
+// The time takes focus so the exact time can be seen without a mouse: on focus (Tab, or a tap on a phone) the exact
+// time is drawn over the relative text, on one line, while the relative text keeps its place unseen. Nothing around
+// it moves or rewraps (a wider time would push a wrapping row's next item onto a new line); where the exact time would
+// run past the card that clips it, it slides left to fit.
+// Its own classes, whatever the caller adds: on phones a 44 px tap area made of padding cancelled by negative margin,
+// so the layout doesn't move; and the focus ring drawn round the exact time, not on that tap area or on a stretched
+// flex item's full height (important, to beat the global :focus-visible ring). Alignment is the caller's.
+import { type FocusEvent, useEffect, useState } from "react";
 
 function relative(then: number, now: number): string {
   const s = Math.round((now - then) / 1000);
@@ -27,10 +29,32 @@ export function utcText(at: string): string {
   return Number.isNaN(date.getTime()) ? at : `${date.toISOString().slice(0, 16).replace("T", " ")} UTC`;
 }
 
-const OWN =
-  "group self-start focus-visible:outline-hidden! max-sm:-my-3.5 max-sm:inline-block max-sm:min-w-11 max-sm:py-3.5";
+const OWN = "group focus-visible:outline-hidden! max-sm:-my-3.5 max-sm:inline-block max-sm:min-w-11 max-sm:py-3.5";
 const RING =
-  "hidden rounded-[4px] outline-[var(--focus)] outline-offset-2 group-focus:inline-block group-focus-visible:outline-2";
+  "absolute top-0 left-0 z-10 -mx-1 -my-0.5 hidden whitespace-nowrap rounded-[4px] bg-surface px-1 py-0.5 " +
+  "outline-[var(--focus)] group-focus:block group-focus-visible:outline-2";
+
+/** Slides the shown exact time left by as much as it would run past the box it sits in: the nearest one that clips or
+ * has a background of its own (a card, a tinted row), else the window. */
+function fit(event: FocusEvent<HTMLElement>) {
+  const ring = event.currentTarget.querySelector<HTMLElement>("[data-exact]");
+  if (!ring) return;
+  ring.style.translate = "";
+  const box = ring.getBoundingClientRect();
+  let left = 0;
+  let right = document.documentElement.clientWidth;
+  for (let el = event.currentTarget.parentElement; el; el = el.parentElement) {
+    const style = getComputedStyle(el);
+    if (style.overflowX !== "visible" || style.backgroundColor !== "rgba(0, 0, 0, 0)") {
+      const clip = el.getBoundingClientRect();
+      left = Math.max(left, clip.left);
+      right = Math.min(right, clip.right);
+      break;
+    }
+  }
+  const over = box.right - (right - 4);
+  if (over > 0) ring.style.translate = `${-Math.ceil(Math.min(over, Math.max(0, box.left - (left + 4))))}px`;
+}
 
 export function Ago({ at, className }: { at: string; className?: string }) {
   const then = new Date(at).getTime();
@@ -44,30 +68,30 @@ export function Ago({ at, className }: { at: string; className?: string }) {
   const exact = mounted
     ? new Date(at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })
     : utcText(at);
-  // Shown on focus: on a phone the date and the time sit on two lines, so the time column stays narrow and the row
-  // beside it doesn't rewrap.
-  const shown = mounted ? (
-    <>
-      {new Date(at).toLocaleDateString(undefined, { dateStyle: "medium" })}
-      <span className="max-sm:hidden">, </span>
-      <br className="sm:hidden" />
-      {new Date(at).toLocaleTimeString(undefined, { timeStyle: "short" })}
-    </>
-  ) : null;
   return (
-    // biome-ignore lint/a11y/noNoninteractiveTabindex: focus is how a keyboard user reveals the exact time (rubric 7).
-    <time dateTime={at} title={exact} tabIndex={0} className={className ? `${OWN} ${className}` : OWN}>
-      <span aria-hidden={mounted} className={mounted ? "group-focus:hidden" : undefined}>
-        {mounted ? relative(then, now) : exact}
-      </span>
+    <time
+      dateTime={at}
+      title={exact}
+      // biome-ignore lint/a11y/noNoninteractiveTabindex: focus is how a keyboard user reveals the exact time (rubric 7).
+      tabIndex={0}
+      onFocus={mounted ? fit : undefined}
+      className={className ? `${OWN} ${className}` : OWN}
+    >
       {mounted ? (
         <>
-          <span aria-hidden className={RING}>
-            {shown}
+          <span className="relative">
+            <span aria-hidden className="group-focus:invisible">
+              {relative(then, now)}
+            </span>
+            <span aria-hidden data-exact className={RING}>
+              {exact}
+            </span>
           </span>
           <span className="sr-only">{exact}</span>
         </>
-      ) : null}
+      ) : (
+        <span aria-hidden={false}>{exact}</span>
+      )}
     </time>
   );
 }
