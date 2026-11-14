@@ -105,6 +105,41 @@ describe("forget", () => {
     expect(await events().countDocuments({ "payload.text": /money in cents/i })).toBe(0);
   });
 
+  it("takes the words from every field of a session's events beyond the last 20, a transcript's messages too", async () => {
+    await say("s-0", WORDS);
+    await say("s-1", WORDS);
+    for (let i = 2; i <= 22; i++) await say(`s-${i}`, WORDS);
+    expect((await memories().findOne({}))?.alsoSeenIn).not.toContain("s-1");
+    const transcript = `fg-${++n}`;
+    await events().insertOne({
+      id: transcript,
+      sessionID: "s-1",
+      scope,
+      kind: "transcript",
+      payload: {
+        trigger: "auto",
+        messages: [
+          { role: "user", text: `Ok. ${WORDS}` },
+          { role: "assistant", text: "Noted: the API returns money in cents." },
+        ],
+      },
+      ts: new Date(),
+      receivedAt: new Date(),
+      client: "test/1",
+      processedAt: new Date(),
+    });
+
+    const result = await forgetIt(await memoryId());
+    expect(result.events).toBe(24);
+    expect((await events().findOne({ id: transcript }))?.payload).toEqual({
+      trigger: "auto",
+      messages: [
+        { role: "user", text: `Ok. Remember that ${FORGOTTEN}` },
+        { role: "assistant", text: `Noted: ${FORGOTTEN}` },
+      ],
+    });
+  });
+
   it("takes the words from any field of a named session's event, a tool's arguments too", async () => {
     await say("s-a", WORDS);
     const tool = `fg-${++n}`;

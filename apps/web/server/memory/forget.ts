@@ -79,9 +79,10 @@ export async function forget(input: ForgetInput): Promise<ForgetResponse> {
 }
 
 // The person's events, other than the ones being deleted, that hold a forgotten memory's words, each with the words
-// replaced. Looked for in every session the memory names (where it was made, and `alsoSeenIn`, in any field of the
-// payload: a tool's arguments too) and, since `alsoSeenIn` keeps only the last 20 sessions, in the text of any other
-// event of the memory's scope. A match counts when its textKey is the memory's: the same words, in any case and spacing.
+// replaced. Looked for in every field of the payload (a tool's arguments, a transcript's messages too) of every event in
+// the sessions the memory names (where it was made, and `alsoSeenIn`) and, since `alsoSeenIn` keeps only the last 20,
+// in every session where an event of the memory's project has the words in its main text. A match counts when its
+// textKey is the memory's: the same words, in any case and spacing.
 async function repeats(
   owner: ForgetInput["owner"],
   targets: Target[],
@@ -91,16 +92,15 @@ async function repeats(
     .map((t) => ({ project: t.scope.project, key: t.textKey, re: phrase(t.text) }))
     .filter((m): m is { project: string; key: string; re: RegExp } => Boolean(m.re));
   if (!matchers.length) return [];
-  const sessions = [...new Set(targets.flatMap((t) => [t.provenance?.sessionID, ...(t.alsoSeenIn ?? [])]))].filter(
-    (s): s is string => Boolean(s),
-  );
+  const mine = { "scope.org": owner.org, "scope.user": owner.user };
+  const named = targets.flatMap((t) => [t.provenance?.sessionID, ...(t.alsoSeenIn ?? [])]);
+  const found: unknown[] = await events().distinct("sessionID", {
+    ...mine,
+    $or: matchers.map((m) => ({ "scope.project": m.project, "payload.text": m.re })),
+  });
+  const sessions = [...new Set([...named, ...found])].filter((s): s is string => typeof s === "string" && s !== "");
   const cursor = events().find(
-    {
-      "scope.org": owner.org,
-      "scope.user": owner.user,
-      id: { $nin: deleted },
-      $or: [{ sessionID: { $in: sessions } }, { "payload.text": { $in: matchers.map((m) => m.re) } }],
-    },
+    { ...mine, id: { $nin: deleted }, sessionID: { $in: sessions } },
     { projection: { _id: 1, scope: 1, payload: 1 } },
   );
   const out: AnyBulkWriteOperation<EventDoc>[] = [];
