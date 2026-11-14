@@ -6,7 +6,7 @@
 // Nothing outside the namespace's accounts is touched: another run, or a person, may be using it. The seed namespace
 // (pnpm db:seed, the team's shared data) is refused: `a6g env reset` remakes it.
 import type { ObjectId } from "mongodb";
-import { apiKeys, audits, events, memories, summaries } from "../server/collections.ts";
+import { apiKeys, audits, events, forgetConfirms, memories, summaries } from "../server/collections.ts";
 import { closeMongo, db } from "../server/db.ts";
 
 const raw = process.env.A6G_NAMESPACE;
@@ -45,6 +45,8 @@ for (const user of found) {
     await audits().deleteMany({ $or: [{ "scope.user": userId }, { "actor.id": { $in: [userId, ...keyIds] } }] })
   ).deletedCount;
   removed.keys += (await apiKeys().deleteMany({ userId })).deletedCount;
+  // Forgets dry-run and never confirmed: they'd lapse on their own within minutes.
+  await forgetConfirms().deleteMany({ user: userId });
   removed.sessions += (
     await db()
       .collection("session")

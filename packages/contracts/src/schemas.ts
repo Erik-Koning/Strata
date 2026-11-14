@@ -86,7 +86,12 @@ export type CompressRequest = z.infer<typeof CompressRequest>;
 export const CompressResponse = z.object({ summary: z.string().nullable() });
 export type CompressResponse = z.infer<typeof CompressResponse>;
 
-// POST /api/memory/forget: by ids, or everything a query matches. dryRun says what would go, and removes nothing.
+// POST /api/memory/forget, in two steps. A dry run (by ids, or everything a query matches) says what would go, removes
+// nothing, and returns `confirm`: a one-use token, bound to the person and to the ids it listed, that lapses after
+// FORGET_CONFIRM_MINUTES. The real forget sends that token (and, if it likes, the same ids) and removes only those ids,
+// so nothing is removed that a dry run didn't list first.
+export const FORGET_CONFIRM_MINUTES = 10;
+export const forgetConfirm = z.string().regex(/^fc_[a-f0-9]{32}$/);
 export const ForgetRequest = z
   .object({
     scope: WireScope,
@@ -96,8 +101,23 @@ export const ForgetRequest = z
       .optional(),
     query: z.string().min(1).max(500).optional(),
     dryRun: z.boolean().default(false),
+    confirm: forgetConfirm.optional(),
   })
-  .refine((body) => Boolean(body.ids?.length) !== Boolean(body.query), { message: "ids or query, one of them" });
+  .superRefine((body, ctx) => {
+    if (body.dryRun) {
+      if (Boolean(body.ids?.length) === Boolean(body.query))
+        ctx.addIssue({ code: "custom", message: "ids or query, one of them" });
+      if (body.confirm) ctx.addIssue({ code: "custom", path: ["confirm"], message: "a dry run takes no confirm" });
+    } else {
+      if (!body.confirm)
+        ctx.addIssue({
+          code: "custom",
+          path: ["confirm"],
+          message: "run a dry run first, and send the confirm it returns to forget what it listed",
+        });
+      if (body.query) ctx.addIssue({ code: "custom", path: ["query"], message: "a forget by confirm takes no query" });
+    }
+  });
 export type ForgetRequest = z.infer<typeof ForgetRequest>;
 export const ForgetResponse = z.object({
   dryRun: z.boolean(),
@@ -105,6 +125,9 @@ export const ForgetResponse = z.object({
   memories: z.number().int(),
   summaries: z.number().int(),
   events: z.number().int(),
+  // A dry run's: what the real forget sends, and when it lapses; null when it found nothing to forget.
+  confirm: forgetConfirm.nullable().optional(),
+  confirmExpiresAt: z.string().nullable().optional(),
 });
 export type ForgetResponse = z.infer<typeof ForgetResponse>;
 

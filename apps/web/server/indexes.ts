@@ -3,7 +3,7 @@
 // runs it), which becomes queryable a little after it's created: `wait` polls until it is.
 
 import { provider } from "./ai/provider.ts";
-import { apiKeys, audits, events, jobRuns, memories, summaries, VECTOR_INDEX } from "./collections.ts";
+import { apiKeys, audits, events, forgetConfirms, jobRuns, memories, summaries, VECTOR_INDEX } from "./collections.ts";
 import { db } from "./db.ts";
 
 const EVENT_TTL_SECONDS = 30 * 24 * 60 * 60;
@@ -23,6 +23,7 @@ export async function ensureIndexes({
     "api_keys",
     "job_runs",
     "job_locks",
+    "forget_confirms",
   ])
     if (!existing.has(name))
       await db()
@@ -58,6 +59,8 @@ export async function ensureIndexes({
     jobRuns().createIndex({ startedAt: 1 }, { expireAfterSeconds: RUN_TTL_SECONDS, name: "started_ttl" }),
     apiKeys().createIndex({ hash: 1 }, { unique: true, name: "hash_unique" }),
     apiKeys().createIndex({ userId: 1, createdAt: -1 }, { name: "by_user" }),
+    // A dry run nobody confirmed goes once it lapses (the forget checks expiresAt itself; this only clears them).
+    forgetConfirms().createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0, name: "expires_ttl" }),
   ]);
   return { vector: await ensureVectorIndex(wait, timeoutMs) };
 }

@@ -178,15 +178,15 @@ plugin's two questions when you enable it. More in [`clients/claude-code/README.
 Every route takes `Authorization: Bearer <key>` and answers `{ error: { code, message } }` when it fails. The scope
 is `{ project }`; the organisation and the person come from the key.
 
-| Route                       | Body                                                       | Answer                                          |
-| --------------------------- | ---------------------------------------------------------- | ----------------------------------------------- |
-| `POST /api/memory/events`   | `{ batch: [{ id, sessionID, scope, kind, payload, ts }] }` | 202 `{ accepted, duplicates }`, deduped on `id` |
-| `POST /api/memory/recall`   | `{ sessionID, scope, query, k }`                           | `{ memories: [{ _id, kind, text }] }`           |
-| `GET /api/memory/frozen`    | `?sessionID&project`                                       | `{ memories }`, the same for the same data      |
-| `POST /api/memory/compress` | `{ sessionID, scope, messages }`                           | `{ summary }`                                   |
-| `POST /api/memory/forget`   | `{ scope, ids \| query, dryRun? }`                         | what went: memories, summaries, events          |
-| `POST /api/memory/save`     | `{ scope, text, kind }`                                    | 201 `{ memory }`                                |
-| `GET /api/health`           |                                                            | `{ ok, db, search }`                            |
+| Route                       | Body                                                               | Answer                                                         |
+| --------------------------- | ------------------------------------------------------------------ | -------------------------------------------------------------- |
+| `POST /api/memory/events`   | `{ batch: [{ id, sessionID, scope, kind, payload, ts }] }`         | 202 `{ accepted, duplicates }`, deduped on `id`                |
+| `POST /api/memory/recall`   | `{ sessionID, scope, query, k }`                                   | `{ memories: [{ _id, kind, text }] }`                          |
+| `GET /api/memory/frozen`    | `?sessionID&project`                                               | `{ memories }`, the same for the same data                     |
+| `POST /api/memory/compress` | `{ sessionID, scope, messages }`                                   | `{ summary }`                                                  |
+| `POST /api/memory/forget`   | `{ scope, ids \| query, dryRun: true }`, then `{ scope, confirm }` | what would go and a one-use `confirm` (10 min); then what went |
+| `POST /api/memory/save`     | `{ scope, text, kind }`                                            | 201 `{ memory }`                                               |
+| `GET /api/health`           |                                                                    | `{ ok, db, search }`                                           |
 
 ## Develop
 

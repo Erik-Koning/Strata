@@ -116,6 +116,15 @@ and the rest of the event stays. A summary made from any of those events (a comp
 removed too, since it may say the words in its own. The dry run counts those events with the deleted ones, and those
 summaries; the audit records both.
 
+**A forget removes only what a dry run listed** (task #42). The API, the app's dialog and both clients' tools reach it
+in two steps: the dry run (`forgetDryRun`) counts what would go and returns `confirm`, a one-use token (`fc_` and 32 hex
+characters) bound to the person and the ids it listed, kept only as its SHA-256 in `forget_confirms` and lapsing after
+10 minutes (`FORGET_CONFIRM_MINUTES`; a TTL index clears what nobody confirmed). The real forget (`forgetConfirmed`)
+sends that confirm, and may send the same ids; it removes those ids only, so a memory that matches a query after its
+dry run stays. A confirm that's unknown, spent, lapsed or another person's is refused with 409 `confirm_expired`, other
+ids with 409 `confirm_mismatch`, and a forget without one with 400; nothing is removed. A dry run that finds nothing
+gives no confirm. The dialog counts again when its confirm had lapsed, and says so.
+
 An event extract fails on is tried on the next runs and, after three, marked read with `extractFailedAt` (the detail in
 the server log), so it never stops the rest. A run still marked `running` when the next starts died; the next marks it
 `failed` and `abandoned`.
@@ -214,7 +223,8 @@ What each hook means for the cache rules, as OpenCode's code calls it:
   `execute(args, context)` gets `{ sessionID, messageID, agent, directory, worktree, abort, metadata(), ask() }` and
   returns a string or `{ title?, output, metadata?, attachments? }`. The tool list is fixed at load.
   `tools.ts` registers `memory_search` (recall, `k` 1–20, default 6), `memory_save` (save; `kind` one of preference,
-  fact, decision, convention, default fact) and `memory_forget` (ids or a query, `dryRun` first, then for real), as the
+  fact, decision, convention, default fact) and `memory_forget` (ids or a query with `dryRun`, then the dry run's
+  `confirm` for real), as the
   Claude Code MCP server does. Each is one API call (5 s), redacts what it sends, keeps no state, and answers a failure
   with a sentence ("Strata didn't answer, so nothing was saved…"), never a throw.
   A person says yes before anything is kept or removed: `memory_save` and a real (not dry-run) `memory_forget` call
