@@ -48,7 +48,7 @@ export async function confirmForget(confirm: string) {
 
 export async function changeStatus(id: string, status: "active" | "archived") {
   const viewer = await requireViewer();
-  const ok = await setStatus(viewer.userId, id, status);
+  const ok = await setStatus(viewer.userId, id, status, { kind: "user", id: viewer.userId, label: viewer.name });
   revalidatePath("/memories");
   revalidatePath("/");
   return ok;
