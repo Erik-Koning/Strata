@@ -1,0 +1,14 @@
+{
+  "name": "@strata/scripts",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Scripts run by hand, with their tests: the OpenCode sandbox and its stub provider; the prompt-cache check against a real provider.",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p .",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "vitest": "5.1.0"
+  }
+}
