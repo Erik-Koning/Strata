@@ -1,8 +1,8 @@
-import { dirname, resolve } from "node:path";
 import type { Metadata } from "next";
 import { headers } from "next/headers";
 import { CodeLine } from "../../../components/copy.tsx";
 import { Ago } from "../../../components/time.tsx";
+import { config } from "../../../server/config.ts";
 import { listKeys } from "../../../server/keys.ts";
 import { requireViewer } from "../../../server/viewer.ts";
 import { PageHeader } from "../page-header.tsx";
@@ -14,11 +14,8 @@ export const metadata: Metadata = { title: "Connect" };
 
 const LIVE_MS = 5 * 60 * 1000;
 
-// Where the plugin is: this repository, which is also a Claude Code plugin marketplace (.claude-plugin/marketplace.json).
-function repository(): string {
-  const cwd = process.cwd();
-  return cwd.endsWith("/apps/web") ? dirname(dirname(cwd)) : resolve(/*turbopackIgnore: true*/ cwd);
-}
+// A git URL can be a marketplace, but --plugin-dir needs a folder on the person's machine.
+const isPath = (source: string) => /^(\/|~|\.|[A-Za-z]:\\)/.test(source);
 
 function Step({ n, title, children }: { n: number; title: string; children: React.ReactNode }) {
   return (
@@ -42,7 +39,7 @@ export default async function ConnectPage() {
   const origin = `${h.get("x-forwarded-proto") ?? "http"}://${h.get("x-forwarded-host") ?? h.get("host") ?? "localhost:9316"}`;
   const live = keys.filter((k) => !k.revokedAt);
   const seen = live.some((k) => k.lastUsedAt);
-  const repo = repository();
+  const repo = config().pluginSource;
 
   return (
     <>
@@ -58,16 +55,29 @@ export default async function ConnectPage() {
             <KeyMaker origin={origin} />
           </Step>
           <Step n={2} title="Install the plugin">
-            <p className="mb-3 text-[14px] text-ink-2">
-              In Claude Code, add this repository as a plugin marketplace and install from it:
-            </p>
-            <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-2">
-              <CodeLine code={`/plugin marketplace add ${repo}`} />
-              <CodeLine code="/plugin install strata@strata" />
-            </div>
-            <p className="mt-3 text-[13.5px] text-ink-3">
-              Or for one session: <span className="kbd break-all">claude --plugin-dir {repo}/clients/claude-code</span>
-            </p>
+            {repo ? (
+              <>
+                <p className="mb-3 text-[14px] text-ink-2">
+                  In Claude Code, add this repository as a plugin marketplace and install from it:
+                </p>
+                <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-2">
+                  <CodeLine code={`/plugin marketplace add ${repo}`} />
+                  <CodeLine code="/plugin install strata@strata" />
+                </div>
+                <p className="mt-3 text-[13.5px] text-ink-3">
+                  Or for one session:{" "}
+                  <span className="kbd break-all">
+                    claude --plugin-dir {isPath(repo) ? repo : "<your copy of it>"}/clients/claude-code
+                  </span>
+                </p>
+              </>
+            ) : (
+              <p className="text-[14px] text-ink-2">
+                This app doesn't say where to get the plugin yet. Ask whoever runs it for the Strata repository, then in
+                Claude Code add it as a plugin marketplace and run{" "}
+                <span className="kbd">/plugin install strata@strata</span>.
+              </p>
+            )}
           </Step>
           <Step n={3} title="Point it at this app">
             <p className="mb-3 text-[14px] text-ink-2">
