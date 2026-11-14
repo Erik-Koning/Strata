@@ -104,6 +104,12 @@ active; memory_save, "Add a memory" and Keep are a person's actions. No stage se
 `test/jobs-policy.db.test.ts` runs the whole pipeline over every other kind of event, repeated across sessions, as
 months pass, and holds it to that.
 
+**Forget takes the words, not just the memory** (`server/memory/forget.ts`, decision d5). It deletes the memories, the
+event each was made from and every summary naming either; in the person's other events that hold a memory's words
+(any field of the payload in the sessions it names, `provenance.sessionID` and `alsoSeenIn`, and the text of any event
+in its scope, since `alsoSeenIn` keeps only 20) the words, matched by `textKey`, become `[REDACTED:forgotten]` and the
+rest of the event stays. The dry run counts those events with the deleted ones; the audit records both.
+
 An event extract fails on is tried on the next runs and, after three, marked read with `extractFailedAt` (the detail in
 the server log), so it never stops the rest. A run still marked `running` when the next starts died; the next marks it
 `failed` and `abandoned`.

@@ -1,7 +1,7 @@
 "use client";
 import type { MemoryStatus } from "@strata/contracts";
 // The memories, with what each one is and where it came from in view, and forgetting done deliberately: what goes
-// (the memories, the summaries made from them, the events they came from) is counted and shown before anything is
+// (the memories, the summaries made from them, the captured events holding their words) is counted and shown before anything is
 // removed, and the person confirms once.
 import { Archive, CheckCircle2, LoaderCircle, Trash2, X } from "lucide-react";
 import { useRef, useState, useTransition } from "react";
@@ -181,7 +181,7 @@ export function MemoryList({ rows }: { rows: MemoryRow[] }) {
                   <span className="font-mono tabular-nums">{counts.summaries}</span>
                 </li>
                 <li className="flex justify-between rounded-[8px] bg-surface-2 px-3 py-2">
-                  <span>Captured events they came from</span>{" "}
+                  <span>Captured events holding their words</span>{" "}
                   <span className="font-mono tabular-nums">{counts.events}</span>
                 </li>
               </ul>
