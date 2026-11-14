@@ -1,0 +1,21 @@
+# Dependency updates: pnpm's workspace (Dependabot's npm ecosystem reads pnpm-lock.yaml) and the workflow's actions,
+# weekly, each grouped into one pull request.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      pnpm:
+        patterns:
+          - "*"
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns:
+          - "*"
