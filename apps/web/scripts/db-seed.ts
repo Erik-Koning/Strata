@@ -7,7 +7,7 @@
 // Sign in as <namespace>-member@strata.test with the password "<namespace>-member-seed-pw" (SEED_PASSWORD overrides
 // it). Made-up people on a reserved domain, in the team's own database: never a real person or a real credential.
 
-import { audit } from "../server/audit.ts";
+import { audit, userActor } from "../server/audit.ts";
 import { auth } from "../server/auth.ts";
 import { audits, events, memories } from "../server/collections.ts";
 import { closeMongo, db } from "../server/db.ts";
@@ -34,7 +34,7 @@ if (!found) {
 }
 const userId = String(found._id);
 const scope = (project: string) => ({ org: "default", user: userId, project });
-const actor = { kind: "user" as const, id: userId, label: name };
+const actor = userActor(userId);
 
 type Source = "prompt" | "assistant" | "tool" | "compaction" | "manual" | "seed";
 const seeds: {
@@ -202,6 +202,11 @@ if (!(await audits().findOne({ "actor.id": userId, action: "memory.forget" }))) 
   });
   audited = 2;
 }
+// Earlier seeds wrote the made-up name as the person's audit label; it's "you" now, as every new entry is.
+await audits().updateMany(
+  { "actor.kind": "user", "actor.id": userId, "actor.label": { $ne: "you" } },
+  { $set: { "actor.label": "you" } },
+);
 
 console.log(
   `db:seed (${ns}): account ${email}; ${made} memories, ${eventsMade} events and ${audited} audit entries added; key ${key}`,
