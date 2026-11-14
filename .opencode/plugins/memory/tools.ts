@@ -18,6 +18,10 @@
 // which we let through, so nothing is sent and OpenCode stops the turn as it does for any refused tool. The built-in
 // agents' rules start with "*": "allow", so the prompt depends on .opencode/opencode.json's
 // permission { memory_save: "ask", memory_forget: "ask" }, which comes last. A dry run removes nothing and isn't asked.
+//
+// Forgetting is two steps on the API (task #42): the dry run returns a one-use `confirm` bound to the ids it listed,
+// and a real forget sends that confirm and removes those ids only. So the agent must show the person the list first,
+// and can't forget by a query nobody saw the result of.
 
 import { type ToolContext, type ToolDefinition, tool } from "@opencode-ai/plugin";
 import type { MemoryHit, MemoryKind } from "@strata/contracts";
@@ -34,6 +38,7 @@ const QUERY_MAX = 8000;
 const FORGET_QUERY_MAX = 500;
 const TEXT_MAX = 4000;
 const ID = /^[a-f0-9]{24}$/;
+const CONFIRM = /^fc_[a-f0-9]{32}$/;
 
 const unreachable = (what: string): string =>
   `Strata didn't answer, so ${what}. The session goes on without it; try again later, or check MEMORY_API_URL.`;
@@ -110,48 +115,62 @@ export function makeTools(ctx: MemoryContext): Record<string, ToolDefinition> {
 
     memory_forget: tool({
       description:
-        "Forget memories when the user asks you to. Give the ids memory_search returned, or a query. Run it with dryRun first and tell the user what would be removed, including the summaries made from them; the user is asked to confirm before anything is removed.",
+        "Forget memories when the user asks you to, in two steps. First call it with dryRun true and the ids memory_search returned, or a query: it says what would be removed, including the summaries made from them, and gives a confirm. Tell the user; then call it again with that confirm, which forgets exactly what the dry run listed. The user is asked to confirm before anything is removed.",
       args: {
-        ids: z.array(z.string()).max(500).optional().describe("The memories' ids, as memory_search gave them."),
+        ids: z
+          .array(z.string())
+          .max(500)
+          .optional()
+          .describe("The memories' ids, as memory_search gave them (the dry run)."),
         query: z
           .string()
           .max(FORGET_QUERY_MAX)
           .optional()
-          .describe("Forget everything matching this, in place of ids."),
+          .describe("Forget everything matching this, in place of ids (the dry run)."),
         dryRun: z.boolean().optional().describe("Say what would be removed, and remove nothing."),
+        confirm: z
+          .string()
+          .optional()
+          .describe("The confirm the dry run gave: forgets what it listed, once the user agrees."),
       },
       async execute(args, context: ToolContext) {
         const ids = (args.ids ?? []).map((id) => id.trim());
-        const query = redact((args.query ?? "").trim()).slice(0, FORGET_QUERY_MAX);
-        if (ids.length && query) return "Give the ids or a query, not both.";
-        if (!ids.length && !query) return "Give the ids to forget, or a query.";
         const bad = ids.filter((id) => !ID.test(id));
         if (bad.length) return `These aren't memory ids: ${bad.join(", ")}. Use the ids memory_search returns.`;
-        const dryRun = args.dryRun === true;
+        if (args.dryRun === true) {
+          const query = redact((args.query ?? "").trim()).slice(0, FORGET_QUERY_MAX);
+          if (ids.length && query) return "Give the ids or a query, not both.";
+          if (!ids.length && !query) return "Give the ids to forget, or a query.";
+          const result = await api.forget({ scope, ...(ids.length ? { ids } : { query }), dryRun: true });
+          if (!result) return { title: "Memory not forgotten", output: unreachable("nothing was checked") };
+          const what = `${result.memories} memories, ${result.summaries} summaries made from them, and ${result.events} captured events`;
+          return {
+            title: "Memory: forget (dry run)",
+            output: result.confirm
+              ? `Would forget ${what}. Ids: ${result.ids.join(", ")}\nNothing is removed yet: show the user, and run memory_forget again with confirm: ${result.confirm} (it works once, and lapses after a few minutes); they'll be asked to confirm.`
+              : `Would forget ${what}: nothing matches, so there's nothing to forget.`,
+            metadata: { dryRun: true, ids: result.ids },
+          };
+        }
+        const confirm = (args.confirm ?? "").trim();
+        if (!CONFIRM.test(confirm))
+          return "Run memory_forget with dryRun true first, show the user what it would remove, then run it with the confirm it gives.";
         // A real forget can't be undone: the person says yes first; a refusal throws and nothing is sent.
-        if (!dryRun)
-          await context.ask({
-            permission: "memory_forget",
-            patterns: ids.length ? ids : [query],
-            always: [],
-            metadata: ids.length ? { ids } : { query },
-          });
-        const result = await api.forget({ scope, ...(ids.length ? { ids } : { query }), dryRun });
+        await context.ask({
+          permission: "memory_forget",
+          patterns: ids.length ? ids : [confirm],
+          always: [],
+          metadata: ids.length ? { confirm, ids } : { confirm },
+        });
+        const result = await api.forget({ scope, confirm, ...(ids.length ? { ids } : {}), dryRun: false });
         if (!result)
           return {
             title: "Memory not forgotten",
-            output: unreachable(dryRun ? "nothing was checked" : "nothing was forgotten"),
-          };
-        const what = `${result.memories} memories, ${result.summaries} summaries made from them, and ${result.events} captured events`;
-        if (result.dryRun)
-          return {
-            title: "Memory: forget (dry run)",
-            output: `Would forget ${what}. Ids: ${result.ids.join(", ") || "none"}\nNothing is removed yet: show the user, and run memory_forget again with dryRun false; they'll be asked to confirm.`,
-            metadata: { dryRun: true, ids: result.ids },
+            output: `${unreachable("nothing was forgotten")} A confirm works once and lapses after a few minutes: if it had, run the dry run again.`,
           };
         return {
           title: "Memory forgotten",
-          output: `Forgot ${what}.`,
+          output: `Forgot ${result.memories} memories, ${result.summaries} summaries made from them, and ${result.events} captured events.`,
           metadata: { dryRun: false, ids: result.ids },
         };
       },

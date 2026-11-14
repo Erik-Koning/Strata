@@ -3,7 +3,7 @@
 // tool list is the same from the first request to the last, whatever happens, so it never changes the session's
 // prompt prefix.
 import type { MemoryHit, MemoryKind } from "@strata/contracts";
-import type { Api } from "./api.ts";
+import { type Api, ApiError } from "./api.ts";
 import { VERSION } from "./config.ts";
 
 const KINDS = ["preference", "fact", "decision", "convention", "summary"] as const satisfies readonly MemoryKind[];
@@ -42,13 +42,17 @@ export const TOOLS = [
   {
     name: "memory_forget",
     description:
-      "Forget memories when the user asks you to. Give the ids memory_search returned, or a query. Run it with dryRun first and tell the user what would be removed, including the summaries made from them, before removing anything.",
+      "Forget memories when the user asks you to, in two steps. First call it with dryRun true and the ids memory_search returned, or a query: it says what would be removed, including the summaries made from them, and gives a confirm. Tell the user; only if they agree, call it again with that confirm, which forgets exactly what the dry run listed.",
     inputSchema: {
       type: "object",
       properties: {
-        ids: { type: "array", items: { type: "string" }, description: "The memories' ids." },
-        query: { type: "string", description: "Forget everything matching this, in place of ids." },
+        ids: { type: "array", items: { type: "string" }, description: "The memories' ids (the dry run)." },
+        query: { type: "string", description: "Forget everything matching this, in place of ids (the dry run)." },
         dryRun: { type: "boolean", description: "Say what would be removed, and remove nothing." },
+        confirm: {
+          type: "string",
+          description: "The confirm the dry run gave, once the user has agreed: forgets what it listed.",
+        },
       },
       additionalProperties: false,
     },
@@ -101,11 +105,31 @@ async function callTool(name: string, args: Record<string, unknown>, deps: ToolD
     case "memory_forget": {
       const ids = Array.isArray(args.ids) ? args.ids.filter((id): id is string => typeof id === "string") : [];
       const query = typeof args.query === "string" ? args.query.trim() : "";
-      if (!ids.length && !query) return text("Give the ids to forget, or a query.", true);
-      const dryRun = args.dryRun === true;
-      const result = await api.forget({ scope, ...(ids.length ? { ids } : { query }), dryRun }, CALL_MS);
-      const what = `${result.memories} memories, ${result.summaries} summaries made from them, and ${result.events} captured events`;
-      return text(dryRun ? `Would forget ${what}. Ids: ${result.ids.join(", ") || "none"}` : `Forgot ${what}.`);
+      const confirm = typeof args.confirm === "string" ? args.confirm.trim() : "";
+      if (args.dryRun === true) {
+        if (!ids.length && !query) return text("Give the ids to forget, or a query.", true);
+        const result = await api.forget({ scope, ...(ids.length ? { ids } : { query }), dryRun: true }, CALL_MS);
+        const what = `${result.memories} memories, ${result.summaries} summaries made from them, and ${result.events} captured events`;
+        if (!result.confirm) return text(`Would forget ${what}: nothing matches, so there's nothing to forget.`);
+        return text(
+          `Would forget ${what}. Ids: ${result.ids.join(", ")}\nNothing is removed yet. Show the user; if they agree, call memory_forget with confirm: ${result.confirm} (it works once, and lapses after a few minutes).`,
+        );
+      }
+      if (!confirm)
+        return text(
+          "Run memory_forget with dryRun true first, show the user what it would remove, then call it with the confirm it gives.",
+          true,
+        );
+      try {
+        const result = await api.forget({ scope, confirm, ...(ids.length ? { ids } : {}), dryRun: false }, CALL_MS);
+        return text(
+          `Forgot ${result.memories} memories, ${result.summaries} summaries made from them, and ${result.events} captured events.`,
+        );
+      } catch (error) {
+        if (error instanceof ApiError && (error.status === 409 || error.status === 400))
+          return text(`Nothing was forgotten: ${error.message}`, true);
+        throw error;
+      }
     }
     default:
       return text(`No tool named ${name}.`, true);

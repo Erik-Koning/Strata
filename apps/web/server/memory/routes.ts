@@ -12,7 +12,7 @@ import { actorOf, authenticate, scopeFor } from "../api-auth.ts";
 import { check, json, parseBody, route } from "../http.ts";
 import { indexesReady } from "../indexes.ts";
 import { compress } from "./compress.ts";
-import { forget } from "./forget.ts";
+import { forgetConfirmed, forgetDryRun } from "./forget.ts";
 import { frozen } from "./frozen.ts";
 import { ingest } from "./ingest.ts";
 import { recall } from "./recall.ts";
@@ -51,8 +51,11 @@ export const postForget = route(async (request) => {
   const principal = await authenticate(request);
   const body = await parseBody(request, ForgetRequest);
   const scope = scopeFor(principal, body.scope);
+  const actor = actorOf(principal);
   return json(
-    await forget({ actor: actorOf(principal), owner: scope, ids: body.ids, query: body.query, dryRun: body.dryRun }),
+    body.dryRun
+      ? await forgetDryRun({ actor, owner: scope, ids: body.ids, query: body.query })
+      : await forgetConfirmed({ actor, owner: scope, confirm: body.confirm ?? "", ids: body.ids }),
   );
 });
 

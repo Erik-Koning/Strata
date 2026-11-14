@@ -24,7 +24,7 @@ import { RUNNER, type Stage, type StageResult } from "./stage.ts";
 // little more than one.
 const CONFIDENCE_STEP = 0.05;
 const CONFIDENCE_CAP = 0.99;
-// The most older memories of one scope a run compares against (the newest of them).
+// The most older memories of its scope a memory is compared against (the newest of them, just older than it).
 const SCOPE_CAP = 5000;
 
 type Compared = Pick<MemoryDoc, "_id" | "scope" | "status" | "embedding" | "confidence">;
@@ -65,26 +65,40 @@ export const dedupeStage: Stage = {
     const result: StageResult = { processed: 0, changed: 0, changedIds: [] };
     if (!pending.length) return result;
 
-    // Each scope's live memories up to the newest in this batch, loaded once and kept current as this run changes them.
-    const newest = pending[pending.length - 1]?._id as ObjectId;
-    const pools = new Map<string, Compared[]>();
-    const pool = async (scope: Scope): Promise<Compared[]> => {
-      const key = scopeKey(scope);
-      let found = pools.get(key);
-      if (!found) {
-        found = (
-          await memories()
-            .find(
-              { ...scopeOf(scope), status: { $in: [...LIVE] }, embeddingModel: model, _id: { $lte: newest } },
-              { projection: { _id: 1, scope: 1, status: 1, embedding: 1, confidence: 1 } },
-            )
-            .sort({ _id: -1 })
-            .limit(SCOPE_CAP)
-            .toArray()
-        ).reverse();
-        pools.set(key, found);
-      }
-      return found;
+    // Each memory is compared with the SCOPE_CAP live memories of its scope just older than it. The batch runs oldest
+    // first, so each scope keeps one sliding window: the next memory loads only what lies between the last one and
+    // itself, and the window keeps its SCOPE_CAP newest live memories. Every window shares one copy of each memory, kept
+    // current as this run changes them.
+    const known = new Map<string, Compared>();
+    const share = (m: Compared): Compared => {
+      const id = m._id.toHexString();
+      const shared = known.get(id) ?? m;
+      known.set(id, shared);
+      return shared;
+    };
+    const load = async (scope: Scope, range: { $lt: ObjectId; $gt?: ObjectId }): Promise<Compared[]> =>
+      (
+        await memories()
+          .find(
+            { ...scopeOf(scope), status: { $in: [...LIVE] }, embeddingModel: model, _id: range },
+            { projection: { _id: 1, scope: 1, status: 1, embedding: 1, confidence: 1 } },
+          )
+          .sort({ _id: -1 })
+          .limit(SCOPE_CAP)
+          .toArray()
+      )
+        .reverse()
+        .map(share);
+    // Per scope: the window below the last memory compared, and that memory.
+    const windows = new Map<string, { below: Compared[]; last: Compared }>();
+    const windowFor = async (self: Compared): Promise<Compared[]> => {
+      const seen = windows.get(scopeKey(self.scope));
+      if (!seen) return load(self.scope, { $lt: self._id });
+      const between = await load(self.scope, { $gt: seen.last._id, $lt: self._id });
+      // SCOPE_CAP of them between: the older window is out of reach. Fewer: it holds the rest, or all there is.
+      return between.length >= SCOPE_CAP
+        ? between
+        : [...seen.below, seen.last, ...between].filter((m) => m.status !== "superseded").slice(-SCOPE_CAP);
     };
 
     const supersede = async (gone: Compared, kept: Compared, similarity: number): Promise<boolean> => {
@@ -124,9 +138,10 @@ export const dedupeStage: Stage = {
     };
 
     for (const memory of pending) {
-      const others = await pool(memory.scope);
-      // The batch's own copy, so a change made earlier in this run is seen.
-      const self = others.find((m) => m._id.equals(memory._id)) ?? memory;
+      // The run's own copy, so a change made earlier in this run is seen.
+      const self = share(memory);
+      const others = await windowFor(self);
+      windows.set(scopeKey(self.scope), { below: others, last: self });
       result.processed++;
       if (self.status === "candidate" || self.status === "active") {
         const older = others

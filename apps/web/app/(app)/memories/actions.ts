@@ -2,8 +2,9 @@
 import { MEMORY_KINDS, type MemoryKind } from "@strata/contracts";
 import { revalidatePath } from "next/cache";
 import { DEFAULT_ORG } from "../../../server/api-auth.ts";
+import { ApiError } from "../../../server/http.ts";
 import { indexesReady } from "../../../server/indexes.ts";
-import { forget } from "../../../server/memory/forget.ts";
+import { forgetConfirmed, forgetDryRun } from "../../../server/memory/forget.ts";
 import { saveMemory } from "../../../server/memory/save.ts";
 import { ALL_PROJECTS } from "../../../server/memory/scope.ts";
 import { setStatus } from "../../../server/stats.ts";
@@ -11,33 +12,43 @@ import { requireViewer } from "../../../server/viewer.ts";
 
 const validIds = (ids: string[]): string[] => ids.filter((id) => /^[a-f0-9]{24}$/.test(id)).slice(0, 500);
 
+// Forgetting is two steps, as on the API: the preview counts what would go and returns the token that forgets exactly
+// those memories; the confirm spends it. A lapsed or spent token removes nothing, and the dialog counts again.
 export async function previewForget(ids: string[]) {
   const viewer = await requireViewer();
-  const result = await forget({
+  const result = await forgetDryRun({
     actor: { kind: "user", id: viewer.userId, label: viewer.name },
     owner: { org: DEFAULT_ORG, user: viewer.userId },
     ids: validIds(ids),
-    dryRun: true,
   });
-  return { memories: result.memories, summaries: result.summaries, events: result.events };
+  return {
+    memories: result.memories,
+    summaries: result.summaries,
+    events: result.events,
+    confirm: result.confirm ?? null,
+  };
 }
 
-export async function confirmForget(ids: string[]) {
+export async function confirmForget(confirm: string) {
   const viewer = await requireViewer();
-  const result = await forget({
-    actor: { kind: "user", id: viewer.userId, label: viewer.name },
-    owner: { org: DEFAULT_ORG, user: viewer.userId },
-    ids: validIds(ids),
-    dryRun: false,
-  });
-  revalidatePath("/memories");
-  revalidatePath("/");
-  return { memories: result.memories, summaries: result.summaries, events: result.events };
+  try {
+    const result = await forgetConfirmed({
+      actor: { kind: "user", id: viewer.userId, label: viewer.name },
+      owner: { org: DEFAULT_ORG, user: viewer.userId },
+      confirm: String(confirm),
+    });
+    revalidatePath("/memories");
+    revalidatePath("/");
+    return { ok: true as const, memories: result.memories, summaries: result.summaries, events: result.events };
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 409) return { ok: false as const };
+    throw error;
+  }
 }
 
 export async function changeStatus(id: string, status: "active" | "archived") {
   const viewer = await requireViewer();
-  const ok = await setStatus(viewer.userId, id, status);
+  const ok = await setStatus(viewer.userId, id, status, { kind: "user", id: viewer.userId, label: viewer.name });
   revalidatePath("/memories");
   revalidatePath("/");
   return ok;
