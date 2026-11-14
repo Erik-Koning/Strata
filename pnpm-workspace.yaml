@@ -2,7 +2,9 @@ packages:
   - apps/*
   - packages/*
   - clients/*
+  - .opencode/plugins/*
 allowBuilds:
   esbuild: true
+  msgpackr-extract: false
 minimumReleaseAgeExclude:
   - lucide-react@1.73.0

@@ -1,0 +1,117 @@
+// The Strata API, as the plugin uses it. Every call has a time budget, and no call ever throws: a failure (the API down,
+// slow, refusing, or answering nonsense) comes back as null, so a hook that uses it fails open and the session goes on.
+// The caller decides what null means: the outbox keeps its events and backs off, the frozen block freezes empty, recall
+// adds nothing, a tool says Strata is unreachable. The wire shapes are the contracts package's.
+import {
+  CLIENT_HEADER,
+  type CompressRequest,
+  CompressResponse,
+  EventsResponse,
+  type ForgetRequest,
+  ForgetResponse,
+  FrozenResponse,
+  type MemoryEvent,
+  type MemoryHit,
+  type RecallRequest,
+  RecallResponse,
+  type SaveRequest,
+  SaveResponse,
+} from "@strata/contracts";
+import type { z } from "zod";
+import { CLIENT, type Config } from "./config.ts";
+
+// The budgets the brief sets: the prompt path 800 ms, compaction 5 s. Writes and tools aren't on a turn's path.
+export const MS = { recall: 800, frozen: 800, compress: 5000, events: 5000, tool: 5000 } as const;
+
+export type ApiFailure = { path: string; status: number | null; message: string };
+
+export interface Api {
+  // null: nothing was acknowledged; keep the batch and try again later.
+  events(batch: MemoryEvent[], ms?: number): Promise<EventsResponse | null>;
+  // [] when nothing was found or the API couldn't answer in time.
+  recall(body: Omit<RecallRequest, "k"> & { k?: number }, ms?: number): Promise<MemoryHit[]>;
+  // null when the API couldn't answer (the caller freezes empty); [] when it answered with nothing.
+  frozen(query: { sessionID: string; project: string }, ms?: number): Promise<MemoryHit[] | null>;
+  // The summary, or null (no summary, or no answer in time): OpenCode's own compaction then runs as it would.
+  compress(body: CompressRequest, ms?: number): Promise<string | null>;
+  forget(body: Partial<ForgetRequest> & Pick<ForgetRequest, "scope">, ms?: number): Promise<ForgetResponse | null>;
+  save(body: Partial<SaveRequest> & Pick<SaveRequest, "scope" | "text">, ms?: number): Promise<SaveResponse | null>;
+}
+
+export interface ApiOptions {
+  // Told about each failure, for the log. It never sees the token.
+  onFailure?: (failure: ApiFailure) => void;
+  fetch?: typeof fetch;
+}
+
+export function makeApi(config: Pick<Config, "apiUrl" | "token">, options: ApiOptions = {}): Api {
+  const doFetch = options.fetch ?? fetch;
+  const fail = (path: string, status: number | null, message: string): null => {
+    try {
+      options.onFailure?.({ path, status, message });
+    } catch {
+      // A logger that throws must not turn a fail-open call into a throwing one.
+    }
+    return null;
+  };
+
+  async function call<S extends z.ZodType>(
+    schema: S,
+    method: "GET" | "POST",
+    path: string,
+    body: unknown,
+    ms: number,
+  ): Promise<z.infer<S> | null> {
+    const label = path.split("?")[0] ?? path;
+    try {
+      const response = await doFetch(`${config.apiUrl}${path}`, {
+        method,
+        headers: {
+          authorization: `Bearer ${config.token}`,
+          [CLIENT_HEADER]: CLIENT,
+          ...(body === undefined ? {} : { "content-type": "application/json" }),
+        },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        signal: AbortSignal.timeout(ms),
+      });
+      const text = await response.text();
+      let parsed: unknown = null;
+      try {
+        parsed = text ? JSON.parse(text) : null;
+      } catch {
+        parsed = null;
+      }
+      if (!response.ok) {
+        const message = (parsed as { error?: { message?: unknown } } | null)?.error?.message;
+        return fail(label, response.status, typeof message === "string" ? message : `HTTP ${response.status}`);
+      }
+      const result = schema.safeParse(parsed);
+      if (!result.success) return fail(label, response.status, "the answer didn't have the expected shape");
+      return result.data;
+    } catch (error) {
+      const name = (error as { name?: unknown } | null)?.name;
+      const timedOut = name === "TimeoutError" || name === "AbortError";
+      return fail(label, null, timedOut ? `no answer within ${ms} ms` : "unreachable");
+    }
+  }
+
+  return {
+    events: (batch, ms = MS.events) => call(EventsResponse, "POST", "/api/memory/events", { batch }, ms),
+    recall: async (body, ms = MS.recall) =>
+      (await call(RecallResponse, "POST", "/api/memory/recall", body, ms))?.memories ?? [],
+    frozen: async ({ sessionID, project }, ms = MS.frozen) =>
+      (
+        await call(
+          FrozenResponse,
+          "GET",
+          `/api/memory/frozen?${new URLSearchParams({ sessionID, project }).toString()}`,
+          undefined,
+          ms,
+        )
+      )?.memories ?? null,
+    compress: async (body, ms = MS.compress) =>
+      (await call(CompressResponse, "POST", "/api/memory/compress", body, ms))?.summary ?? null,
+    forget: (body, ms = MS.tool) => call(ForgetResponse, "POST", "/api/memory/forget", body, ms),
+    save: (body, ms = MS.tool) => call(SaveResponse, "POST", "/api/memory/save", body, ms),
+  };
+}

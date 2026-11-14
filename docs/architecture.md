@@ -6,7 +6,7 @@ What exists, how the parts talk, and what's next. Every later change reads this 
 
 ```
 Claude Code ──hooks──▶ clients/claude-code ──HTTPS + bearer key──▶ apps/web (API) ──▶ MongoDB (atlas-local / Atlas)
-OpenCode    ──plugin─▶ .opencode/plugins/memory (next) ──────────▶        │
+OpenCode    ──plugin─▶ .opencode/plugins/memory ─────────────────▶        │
                                                                           └──▶ the web pages (Better Auth sessions)
 ```
 
@@ -69,11 +69,72 @@ lock, deletes only what the API acknowledged, and backs off on failure. Proven b
 real processes), and by a real `claude -p` session on 2026-11-14: the block arrived, the prompt and tools were
 captured, `memory_save` worked, and the next session answered from memory.
 
-## The OpenCode plugin (next)
+## The OpenCode plugin
 
-The brief fixes its files and rules. Its sketch (`Plugin.define`, `ctx.session.hook`, `ctx.storage`) is shorthand:
-map each piece onto the real `@opencode-ai/plugin` API and record the mapping here before building. The Claude Code
-client is the reference for behaviour; the contracts are shared.
+`.opencode/plugins/memory` (`@strata/opencode`, in the pnpm workspace, typechecked, linted and tested like the rest).
+OpenCode runs TypeScript itself, so there is no build step. It's built on `@opencode-ai/plugin` **1.19.5** (pinned; the
+`latest` tag on 2026-11-14), and the mapping below was read from that package's types, `@opencode-ai/sdk` 1.19.5, and
+the code bundled in OpenCode 1.19.5's own binary (read, never run). The Claude Code client is the reference for
+behaviour; the contracts are shared.
+
+**Which API.** The package has two: the V2 `define({ id, setup(ctx) })` (`@opencode-ai/plugin/v2/promise`), and the
+server plugin (`@opencode-ai/plugin`): a default export `{ id, server(input, options) }` whose `server` returns a
+`Hooks` object. In 1.19.5 the V2 context only reaches agents, AI SDK, catalog, commands, integrations, references and
+skills: no session, prompt, system, compaction, tool or event hooks, and no storage. So the plugin is a server plugin;
+the brief's `Plugin.define`/`ctx.session.hook`/`ctx.storage` sketch maps onto it like this:
+
+| The brief's sketch                         | OpenCode 1.19.5                                                                                              | Module (task)         |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------ | --------------------- |
+| `Plugin.define({ id, setup })`             | `export default { id: "strata-memory", server }`; `server(input, options)` returns the hooks                 | `index.ts` (#7)       |
+| `ctx.options`                              | `options`, from `"plugin": [["./plugins/memory", { … }]]` in opencode.json (the address, never the token)    | `config.ts` (#7)      |
+| `ctx.storage`                              | None exists. A key-value folder of our own: `$XDG_DATA_HOME/strata/opencode/<project>/kv` (or `MEMORY_HOME`) | `store.ts` (#7)       |
+| `session.hook("prompt")`, `e.prompt.text`  | `chat.message({ sessionID, agent, model, messageID, variant }, { message, parts })`, before the save         | `recall.ts` (#10)     |
+| `session.hook("context")`, `e.system.push` | `experimental.chat.system.transform({ sessionID?, model }, { system: string[] })`, before every request      | `freeze.ts` (#9)      |
+| `session.hook("compaction")`, `e.messages` | `experimental.session.compacting({ sessionID }, { context: string[], prompt? })`                             | `compaction.ts` (#11) |
+| `tool.hook("execute.after")`               | `tool.execute.after({ tool, sessionID, callID, args }, { title, output, metadata })`                         | `outbox.ts` (#8)      |
+| `tool.transform(registerTools)`            | the hooks' `tool` map: `{ memory_search: tool({ description, args, execute }) }`                             | `tools.ts` (#12)      |
+| `event.subscribe({ types: MSG_TYPES })`    | the `event({ event })` hook, called for every bus event; the plugin keeps `MSG_TYPES`                        | `outbox.ts` (#8)      |
+| the returned cleanup                       | the `dispose()` hook                                                                                         | `index.ts` (#7)       |
+
+What each hook means for the cache rules, as OpenCode's code calls it:
+
+- **Field names.** `sessionID` everywhere, as the brief has it. No hook gets the session's `messages`: compaction reads
+  them through `input.client.session.messages({ path: { id } })`, a call to the local OpenCode server, not to Strata.
+- **The frozen block.** `experimental.chat.system.transform` is called before every model request on a fresh array whose
+  first entry is OpenCode's own prompt. Afterwards, if the array has more than two entries and the first is unchanged,
+  OpenCode joins entries 2..n with `"\n"`. A block pushed last stays last, and its bytes are what the plugin pushes.
+  `sessionID` is missing when OpenCode generates an agent (no session): then nothing is pushed. The hook reads the
+  store only.
+- **Per-turn recall.** `chat.message` runs once per new user message, before OpenCode saves it; parts left in
+  `output.parts` are saved with it and sent on every later request, unchanged. Editing the user's text part would show
+  in the TUI, so recall adds its own text part with `synthetic: true`: the TUI, the web UI, copy, revert and fork all
+  leave synthetic text out of what the user sees, and the model still gets it (OpenCode's plan-mode reminders work the
+  same way). A part's id starts with `prt_` and must sort after the user's own.
+- **Compaction.** The hook can't hand OpenCode a finished summary. It can add to the compaction prompt (`context`) or
+  replace it (`prompt`). So Strata's summary goes into `context` and OpenCode's model writes the summary with it; with no
+  answer in 5 s, `context` stays empty and OpenCode compacts as it always does. The frozen block is fetched again here.
+- **Tools.** `args` is a zod raw shape made with `tool.schema` (the plugin package's own zod 4.1.8, not the contracts');
+  `execute(args, context)` gets `{ sessionID, messageID, agent, directory, worktree, abort, metadata(), ask() }` and
+  returns a string or `{ title?, output, metadata?, attachments? }`. The tool list is fixed at load.
+- **Events.** `MSG_TYPES` is `message.updated`, `message.part.updated`, `session.created`, `session.idle`,
+  `session.compacted`, `session.error` (from the SDK's `Event` union).
+- **Timeouts.** OpenCode puts none on a hook: each is awaited in line (a slow `tool.execute.after` slows the tool, a slow
+  `chat.message` holds the prompt). So the plugin keeps its own budgets: every API call has one (`api.ts`: 800 ms on the
+  prompt path, 5 s for compaction, writes and tools), and every hook is wrapped so nothing it throws reaches OpenCode.
+- **Loading.** OpenCode auto-loads only files directly in `.opencode/plugins/` (`{plugin,plugins}/*.{ts,js}`), so the
+  folder is named in `.opencode/opencode.json` (`"plugin": ["./plugins/memory"]`), and its `package.json` names
+  `index.ts` as the `./server` entry. A path plugin must export an `id`.
+
+**How it's put together.** `index.ts` only registers: it builds one context (settings, `api.ts`, the store, OpenCode's
+client, a logger) and wires each hook to its module, so the tasks after it each change one file. `api.ts` reads
+`MEMORY_API_URL` and `MEMORY_API_TOKEN` from the environment (the address may also come from the plugin's options; the
+token only from the environment), sends the bearer token and `x-memory-client: opencode/<version>`, and never throws: a
+failure is `null` or `[]`. Without both settings the plugin registers nothing.
+
+**Tests.** `test/host.ts` is a fake OpenCode host: it loads the module with OpenCode's own checks and calls the hooks
+the way OpenCode's code does (including the system array's join), against `test/fake-api.ts`, a stand-in API on a real
+port. The acceptance tests live beside it. A real `opencode` runs only through the team's sandbox
+(`scripts/oc-sandbox.sh`), never the operator's own.
 
 ## Running it
 
