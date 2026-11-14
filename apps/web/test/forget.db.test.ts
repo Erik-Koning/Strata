@@ -11,6 +11,7 @@ process.env.MEMORY_AI_PROVIDER = "stub";
 
 const { extractEvents } = await import("../server/jobs/extract.ts");
 const { forget, FORGOTTEN } = await import("../server/memory/forget.ts");
+const { compress } = await import("../server/memory/compress.ts");
 const { db, closeMongo } = await import("../server/db.ts");
 const { ensureIndexes } = await import("../server/indexes.ts");
 const { events, memories, summaries, audits } = await import("../server/collections.ts");
@@ -45,6 +46,7 @@ const forgetIt = async (id: string, dryRun = false) =>
     ids: [id],
     dryRun,
   });
+const actor = { kind: "user" as const, id: "lin", label: "Lin" };
 const textOf = async (id: string) => (await events().findOne({ id }))?.payload.text;
 
 beforeAll(async () => {
@@ -172,5 +174,34 @@ describe("forget", () => {
     expect(await textOf(other)).toBe(WORDS);
     expect(await textOf(project)).toBe(WORDS);
     expect(await textOf(alike)).toBe("The API returns money in centsworth of rounding.");
+  });
+
+  it("removes the compaction summary of a session that repeated the words, and counts it", async () => {
+    await say("s-a", WORDS);
+    const repeat = await say("s-b", `Hi. ${WORDS}`);
+    const summary = await compress(actor, scope, "s-b", [{ role: "user", text: `Hi. ${WORDS}` }]);
+    expect(summary).toMatch(/money in cents/i);
+    expect(await summaries().countDocuments({ sessionID: "s-b" })).toBe(1);
+    const id = await memoryId();
+
+    expect(await forgetIt(id, true)).toMatchObject({ dryRun: true, memories: 1, summaries: 1, events: 2 });
+    expect(await summaries().countDocuments({ sessionID: "s-b" })).toBe(1);
+
+    expect(await forgetIt(id)).toMatchObject({ dryRun: false, memories: 1, summaries: 1, events: 2 });
+    expect(await summaries().countDocuments({ sessionID: "s-b" })).toBe(0);
+    expect(await summaries().countDocuments({ summary: /money in cents/i })).toBe(0);
+    expect(await textOf(repeat)).toBe(`Hi. Remember that ${FORGOTTEN}`);
+  });
+
+  it("stops at the edges of words in any script, so the words inside cinéma stay", async () => {
+    await say("s-a", "Remember that ma salle is closed.");
+    const accented = await say("s-b", "Au cinéma salle is closed.");
+    const plain = await say("s-c", "Oui, ma salle is closed.");
+    const id = (await memories().findOne({ text: "Ma salle is closed." }))?._id.toHexString() ?? "";
+    expect(id).not.toBe("");
+    const result = await forgetIt(id);
+    expect(result.events).toBe(2);
+    expect(await textOf(accented)).toBe("Au cinéma salle is closed.");
+    expect(await textOf(plain)).toBe(`Oui, ${FORGOTTEN}`);
   });
 });

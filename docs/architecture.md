@@ -108,8 +108,11 @@ months pass, and holds it to that.
 **Forget takes the words, not just the memory** (`server/memory/forget.ts`, decision d5). It deletes the memories, the
 event each was made from and every summary naming either; in the person's other events that hold a memory's words
 (any field of the payload of every event in the sessions it names, `provenance.sessionID` and `alsoSeenIn`, and, since
-`alsoSeenIn` keeps only 20, in every session where an event of its project has the words in its main text) the words, matched by `textKey`, become `[REDACTED:forgotten]` and the
-rest of the event stays. The dry run counts those events with the deleted ones; the audit records both.
+`alsoSeenIn` keeps only 20, in every session where an event of its project has the words in its main text) the words,
+matched by `textKey` and stopping at word edges in any script (`cinéma` keeps its `ma`), become `[REDACTED:forgotten]`
+and the rest of the event stays. A summary made from any of those events (a compaction's, the summarize stage's) is
+removed too, since it may say the words in its own. The dry run counts those events with the deleted ones, and those
+summaries; the audit records both.
 
 An event extract fails on is tried on the next runs and, after three, marked read with `extractFailedAt` (the detail in
 the server log), so it never stops the rest. A run still marked `running` when the next starts died; the next marks it
