@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToString } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { Ago, utcText } from "../components/time";
+import { Ago, dismiss, undismiss, utcText } from "../components/time";
 
 // Ago's server output must not depend on the server's locale or zone, or hydration fails in the viewer's browser.
 describe("Ago", () => {
@@ -42,8 +42,13 @@ describe("Ago", () => {
       const exact = new Date(at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
       const html = renderToString(createElement(mounted.Ago, { at, className: "text-ink-3" }));
       // The relative text keeps its space on focus (invisible, not removed), so the row around it doesn't move.
-      expect(html).toContain(
-        '<span class="relative"><span aria-hidden="true" class="group-focus:invisible">3 h ago</span>',
+      expect(html).toMatch(
+        /<span class="relative"><span aria-hidden="true" class="[^"]*\bgroup-focus:invisible\b[^"]*">3 h ago<\/span>/,
+      );
+      // Escape's mark on the <time> hides the exact time and brings back the relative text, ringed (WCAG 1.4.13).
+      expect(html).toMatch(/data-exact="true" class="[^"]*group-data-dismissed:hidden![^"]*"/);
+      expect(html).toMatch(
+        /class="[^"]*group-data-dismissed:visible! group-data-dismissed:group-focus-visible:outline-2[^"]*">3 h ago/,
       );
       // The exact time is one unbreakable, absolutely placed span over it: no <br>, no separate date and time parts.
       expect(html).toMatch(
@@ -59,6 +64,26 @@ describe("Ago", () => {
       vi.doUnmock("react");
       vi.resetModules();
     }
+  });
+
+  it("Escape hides the exact time while focus stays, once; leaving the time clears it", () => {
+    const time = { dataset: {} as DOMStringMap };
+    const key = (k: string) => {
+      const stopPropagation = vi.fn();
+      dismiss({ key: k, currentTarget: time, stopPropagation } as unknown as Parameters<typeof dismiss>[0]);
+      return stopPropagation;
+    };
+    expect(key("Tab")).not.toHaveBeenCalled();
+    expect("dismissed" in time.dataset).toBe(false);
+    // The first Escape hides it and is spent here.
+    expect(key("Escape")).toHaveBeenCalledOnce();
+    expect("dismissed" in time.dataset).toBe(true);
+    // A second finds nothing to hide, so it goes on to whatever is around the time (a dialog, a menu).
+    expect(key("Escape")).not.toHaveBeenCalled();
+    expect("dismissed" in time.dataset).toBe(true);
+    // Focus leaves: the next focus shows the exact time again.
+    undismiss({ currentTarget: time } as unknown as Parameters<typeof undismiss>[0]);
+    expect("dismissed" in time.dataset).toBe(false);
   });
 
   it("falls back to the raw value for a time it can't read", () => {
