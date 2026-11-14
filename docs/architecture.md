@@ -355,19 +355,20 @@ the harness, described here.
 
 ### The suite
 
-`playwright.config.ts` at the root and `e2e/` (typechecked by `pnpm typecheck` through `e2e/tsconfig.json`):
+`playwright.config.ts` at the root and `e2e/` (typechecked by `tsc -p e2e`, through `e2e/tsconfig.json`, at the start of the
+root `pnpm test`; the root `pnpm typecheck` covers the workspace packages, not `e2e/`):
 
-| Where                                 | What                                                                                                                             |
-| ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `e2e/auth.setup.ts`                   | The `auth` project: signs in as each seed user and saves `e2e/.auth/<state>.json` (ignored)                                      |
-| `e2e/cleanup.teardown.ts`             | The `cleanup` project, run when the specs are through: removes what the run made (`pnpm db:teardown`) and its states             |
-| `e2e/fixtures/namespace.ts`           | `NAMESPACE` (`A6G_NAMESPACE`), `named()` for ids that must be unique, `PROJECT`                                                  |
-| `e2e/fixtures/env.ts`                 | The team's app and database addresses (notes.md), for the default base and the cleanup                                           |
-| `e2e/fixtures/users.ts`               | The sign-in states (`member`, `member2`, `tester`): made-up accounts named after the namespace, and what each is for             |
-| `e2e/fixtures/app.ts`                 | What a person does, by role and label: sign up, sign in, add and forget a memory, make and revoke keys; `MemoryApi` for a client |
-| `e2e/fixtures/test.ts`                | `test` and `expect` for every spec: Playwright's with a fixed clock on each page                                                 |
-| `e2e/access.spec.ts`                  | `@access`: one person's key is refused another's scope on every route; the record is unchanged                                   |
-| `e2e/journeys/journey-<id>-*.spec.ts` | One file per journey, each test tagged `@journey-<id>`; the journey's test tasks add to it                                       |
+| Where                                 | What                                                                                                                                |
+| ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `e2e/auth.setup.ts`                   | The `auth` project: signs in as each seed user and saves `e2e/.auth/<state>.json` (ignored)                                         |
+| `e2e/cleanup.teardown.ts`             | The `cleanup` project, run when the specs are through: removes what the run made (`apps/web/scripts/db-teardown.ts`) and its states |
+| `e2e/fixtures/namespace.ts`           | `NAMESPACE` (`A6G_NAMESPACE`), `named()` for ids that must be unique, `PROJECT`                                                     |
+| `e2e/fixtures/env.ts`                 | The team's app and database addresses (notes.md), for the default base and the cleanup                                              |
+| `e2e/fixtures/users.ts`               | The sign-in states (`member`, `member2`, `tester`): made-up accounts named after the namespace, and what each is for                |
+| `e2e/fixtures/app.ts`                 | What a person does, by role and label: sign up, sign in, add and forget a memory, make and revoke keys; `MemoryApi` for a client    |
+| `e2e/fixtures/test.ts`                | `test` and `expect` for every spec: Playwright's with a fixed clock on each page                                                    |
+| `e2e/access.spec.ts`                  | `@access`: one person's key is refused another's scope on every route; the record is unchanged                                      |
+| `e2e/journeys/journey-<id>-*.spec.ts` | One file per journey, each test tagged `@journey-<id>`; the journey's test tasks add to it                                          |
 
 The app is never started by the tests: `PLAYWRIGHT_BASE_URL` says where it runs (the team's, `http://localhost:9316`,
 by default). To run it against your own preview:
@@ -401,12 +402,13 @@ Each account is a boundary of its own (the app shows a person only their own mem
 A second run with the same namespace signs in instead and adds nothing twice.
 
 **Cleanup.** When the specs are through, however they went, the `cleanup` project (the `chromium` project's teardown)
-runs `pnpm db:teardown` for the run's namespace: the three accounts go with their sessions, memories, events,
+runs `apps/web/scripts/db-teardown.ts` for the run's namespace: the three accounts go with their sessions, memories, events,
 summaries, audit entries and keys, and then the state files in `e2e/.auth`, which were those accounts' sessions.
 Nothing of another namespace is touched, and the `seed` namespace is refused (`a6g env reset` remakes it). The page
 checks run the `auth` project alone, so their states stay for them; their `pages-<id>` accounts are removed by nobody
 yet (see the harness task's report). A namespace a run left behind (a run killed before its teardown) goes with
-`A6G_NAMESPACE=<namespace> pnpm db:teardown`.
+`A6G_NAMESPACE=<namespace> MONGODB_URI=<its database> pnpm --filter @strata/web run db:teardown`, from the repository
+root.
 
 **Writing a spec.** Import `test` and `expect` from `e2e/fixtures/test.ts`. A signed-in spec says so with
 `test.use({ storageState: stateFile("member") })`. Find things as a person does (`getByRole`, `getByLabel`, visible
