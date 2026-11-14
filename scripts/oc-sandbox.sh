@@ -79,12 +79,14 @@ real_dir() {
   done
   printf '%s%s\n' "$(cd "$path" && pwd -P)" "$rest"
 }
-under() { case "$1" in "$2" | "$2"/*) return 0 ;; esac; return 1; }
+# A proper subfolder of the base: the base itself (the checkout, /tmp) is never the run folder.
+under() { case "$1" in "$2"/*) return 0 ;; esac; return 1; }
 
 # Where the sandbox keeps everything: .a6g/run/opencode under the checkout, or OC_SANDBOX_RUN (the script's test sets
 # it to a temporary folder). Every XDG home follows it, so it may only be an absolute path inside this checkout or the
 # system's temp folder (/tmp, or macOS's per-user one): never anywhere the operator's own OpenCode keeps its files.
 RUN="${OC_SANDBOX_RUN:-$ROOT/.a6g/run/opencode}"
+[ "$RUN" != / ] || die "OC_SANDBOX_RUN must not be the filesystem root"
 RUN="${RUN%/}"
 case "$RUN" in
 /?*) ;;
@@ -99,7 +101,7 @@ for base in "$ROOT" /tmp "$(getconf DARWIN_USER_TEMP_DIR 2>/dev/null || true)"; 
   [ -n "$base" ] && [ -d "$base" ] || continue
   under "$RUN" "$(real_dir "${base%/}")" && run_allowed=1 && break
 done
-[ "$run_allowed" = 1 ] || die "OC_SANDBOX_RUN must be inside the checkout ($ROOT) or the system temp folder (got '$RUN')"
+[ "$run_allowed" = 1 ] || die "OC_SANDBOX_RUN must be inside the checkout ($ROOT) or the system temp folder, not that folder itself (got '$RUN')"
 TOOL="$RUN/tool"
 STUB_PORT="${STUB_PORT:-9318}"
 STUB_URL="http://127.0.0.1:$STUB_PORT"

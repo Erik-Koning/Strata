@@ -238,21 +238,36 @@ describe("scripts/oc-sandbox.sh", () => {
     expect(after, "the checkout's .a6g/run/opencode was written").toBe(before);
   });
 
-  test("refuses an OC_SANDBOX_RUN that is relative, climbs with .., or lies outside the checkout and the temp folder", async () => {
+  test("refuses an OC_SANDBOX_RUN that is relative, climbs with .., is / or a base itself, or lies outside the checkout and the temp folder", async () => {
     const port = await freePort();
+    const realTmp = realpathSync(tmpdir());
     const refused: Array<[string, string]> = [
       ["relative/run", "must be an absolute path"],
       [`${dir}/run/../../../../elsewhere`, "must not contain . or .. components"],
       [`${dir}/run/./x`, "must not contain . or .. components"],
-      ["/usr/local/oc-sandbox-elsewhere", "must be inside the checkout"],
-      [`${resolve(ROOT, "..")}/oc-sandbox-elsewhere`, "must be inside the checkout"],
+      ["/", "must not be the filesystem root"],
+      // A base itself: the run folder is a subfolder of one, never the temp folder itself.
+      [`${realTmp}/`, "not that folder itself"],
+      // Never inside a checkout or a temp folder on any machine: /var/empty is unwritable and nobody's checkout.
+      ["/var/empty/oc-sandbox-elsewhere", "must be inside the checkout"],
     ];
+    // The checkout itself (a base, not a subfolder of one) and a sibling of it (outside it) are refused only where the
+    // checkout doesn't live under a temp folder: in a reviewer's copy under /tmp both are subfolders of /tmp, allowed,
+    // and a run there would leave folders behind, so those cases are included only when they hold.
+    const realRoot = realpathSync(ROOT);
+    const inside = (path: string, base: string) => path === base || path.startsWith(`${base}/`);
+    if (![realTmp, "/tmp", "/private/tmp"].some((base) => inside(realRoot, base))) {
+      refused.push([ROOT, "not that folder itself"]);
+      refused.push([`${dirname(realRoot)}/oc-sandbox-elsewhere`, "must be inside the checkout"]);
+    }
     for (const [value, message] of refused) {
+      const before = existsSync(value);
       const result = runSandbox(port, ["--version"], { OC_SANDBOX_RUN: value });
       expect(result.status, value).toBe(2);
       expect(result.stderr, value).toContain(message);
       expect(result.stdout, value).toBe("");
-      expect(existsSync(value), `${value} was created`).toBe(false);
+      expect(existsSync(value), `${value} was created`).toBe(before);
+      expect(existsSync(join(value, "config", "opencode")), `${value}/config/opencode was created`).toBe(false);
     }
     // Nothing was started for a refused run.
     expect(await listening(port)).toBe(false);

@@ -295,8 +295,9 @@ operator's own.
 `scripts/oc-sandbox.sh <opencode arguments>` runs a real `opencode` with this repository's plugin loaded, against the
 team's app and a stub model provider, with every file OpenCode keeps or reads under the sandbox's run folder:
 `.a6g/run/opencode/` in the current worktree (git ignores it), or `OC_SANDBOX_RUN`, which must be an absolute path with
-no `.` or `..` components inside the checkout or the system temp folder (`/tmp`, or macOS's per-user one; symlinks are
-resolved before the check) and is refused otherwise, so it can never name the folders the operator's own OpenCode keeps.
+no `.` or `..` components, a proper subfolder of the checkout or of the system temp folder (`/tmp`, or macOS's per-user
+one; symlinks are resolved before the check): `/`, the checkout or the temp folder itself, and anything outside them is
+refused before anything is created or started, so it can never name the folders the operator's own OpenCode keeps.
 It never reads the operator's own OpenCode data, config, sessions, provider keys, global Claude Code instructions or
 skills. `opencode` starts from an empty environment and receives exactly an allowlist: the script runs a bash with an
 empty environment (`exec -c`) that reads the allowlisted `NAME=value` entries off a pipe, exports them and execs
