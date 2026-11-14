@@ -136,10 +136,12 @@ test("the memories page's Keep and Archive, sent with another person's memory id
       expect(data).toContain(`"${status}"`);
       const response = await a.request.post(action.url(), { headers, data });
       expect(response.status(), await response.text()).toBe(200);
+      // After each: B's record is as it was for B's client (an Archive that went through would take it out of the
+      // frozen block; a Keep after it would put it back, so the look comes between them).
+      expect(await frozenOf(apiB, PROJECT)).toContainEqual(target);
     }
 
-    // B's record is as it was, for B's client and on B's page, and B's audit log has no Keep or Archive in it.
-    expect(await frozenOf(apiB, PROJECT)).toContainEqual(target);
+    // And on B's page, where B's audit log has no Keep or Archive in it either.
     await b.goto("/memories");
     const row = memoryRow(b, target.text);
     await expect(row.getByText("Active", { exact: true })).toBeVisible();
