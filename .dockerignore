@@ -1,0 +1,23 @@
+# What the image never needs: the factory's files, installs and builds, tests, docs and local settings.
+.a6g
+.claude
+.mcp.json
+.git
+.opencode
+**/node_modules
+**/.next
+**/dist
+**/coverage
+**/test
+**/test-acceptance
+**/test-results
+**/playwright-report
+**/*.test.ts
+**/*.test.tsx
+**/vitest*.config.ts
+docs
+**/.env
+**/.env.*
+.DS_Store
+Dockerfile
+.dockerignore
