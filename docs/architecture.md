@@ -140,11 +140,47 @@ follows a redirect (one fails open, so the body never reaches another host), sen
 
 **Tests.** `test/host.ts` is a fake OpenCode host: it loads the module with OpenCode's own checks and calls the hooks
 the way OpenCode's code does (including the system array's join), against `test/fake-api.ts`, a stand-in API on a real
-port. The acceptance tests live beside it. A real `opencode` runs only through the team's sandbox
-(`scripts/oc-sandbox.sh`), never the operator's own.
+port. The acceptance tests live beside it. A real `opencode` runs only through the team's sandbox (below), never the
+operator's own.
+
+### The OpenCode sandbox
+
+`scripts/oc-sandbox.sh <opencode arguments>` runs a real `opencode` with this repository's plugin loaded, against the
+team's app and a stub model provider, with every file OpenCode keeps under `.a6g/run/opencode/` in the current
+worktree (git ignores it). It never reads the operator's own OpenCode data, config, sessions or provider keys: the four
+XDG homes (`XDG_DATA_HOME`, `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME`) point under `.a6g/run/opencode/`,
+and any `OPENCODE_CONFIG*`, `OPENCODE_DB`, `OPENCODE_AUTH_CONTENT` or `OPENCODE_API_KEY` in the caller's shell is
+dropped. A bare `opencode` is refused by the team's guard for the same reason.
+
+| Piece                                               | What                                                                                                                                                                                                                      |
+| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `.a6g/run/opencode/tool/`                           | `opencode-ai` from npm, installed on first use and pinned to the plugin's `@opencode-ai/plugin` version (1.19.5), so the host matches the API                                                                             |
+| `.a6g/run/opencode/config/opencode/opencode.json`   | Written on every run: one provider, `stub`, `@ai-sdk/openai-compatible` at `http://127.0.0.1:9318/v1`; `model` and `small_model` `stub/stub-1`; sharing and auto-update off                                               |
+| `.opencode/opencode.json` (the repository's)        | Loads the plugin from `./plugins/memory`, as it would for anyone who clones the repository                                                                                                                                |
+| `scripts/stub-provider.ts`                          | The stub provider, bound to 127.0.0.1 only (`pnpm sandbox:stub` runs it alone; `STUB_PORT` changes the port). The script starts it if nothing listens on 9318 and stops it afterwards (`OC_SANDBOX_KEEP_STUB=1` keeps it) |
+| `.a6g/run/opencode/stub/requests.jsonl`             | The stub's record: for every request, the system messages' text in order, every message's text, the tool names offered, and the reply. Also `GET /_stub/requests` while it runs, `DELETE` to clear                        |
+| `.a6g/run/opencode/data/strata/opencode/<project>/` | The plugin's own store (the outbox, frozen blocks), beside OpenCode's data, as for any user                                                                                                                               |
+
+The plugin's settings come from the environment, as they do for a real user: `MEMORY_API_URL` and `MEMORY_API_TOKEN`
+are taken from the team's `app.env` (`A6G_APP_ENV` names another file; values already in the caller's shell win), read
+line by line, never sourced, never printed and never put on a command line: `opencode` gets them in its environment.
+Without a token the plugin registers nothing and `opencode` still runs against the stub. `MEMORY_PROJECT` defaults to
+`A6G_NAMESPACE` when that's set, so each harness run's memory stays in a project of its own.
+
+The stub answers deterministically from the last user message: `echo-system …` returns the system messages it
+received joined with `\n---\n` (byte for byte, so a test can compare the frozen block across requests), `tool <name>
+<json>` makes one call to a tool OpenCode offered (the next turn answers with the result), anything else is `stub: ` and
+the text. OpenCode sends two requests for a first prompt: a title request on `small_model` (one short system entry, no
+tools) and the turn itself (OpenCode's prompt, the plugin's block last, the tool list): a test comparing system bytes
+keeps to the requests that carry tools. Flags that keep the run offline and self-contained: `OPENCODE_DISABLE_AUTOUPDATE`,
+`OPENCODE_DISABLE_DEFAULT_PLUGINS` (the bundled auth plugins would be fetched from npm), `OPENCODE_DISABLE_MODELS_FETCH`
+(the binary carries its models snapshot) and `OPENCODE_DISABLE_LSP_DOWNLOAD`. Proven on 2026-11-14:
+`scripts/oc-sandbox.sh run "hello"` answered `stub: hello`, and with the token the plugin registered and made its store
+for the run's project.
 
 ## Running it
 
 The team's environment (`.a6g/adapters/env.sh`): the app on 9316, MongoDB (`mongodb/mongodb-atlas-local:8.0`) on 9317,
-the stub provider (`MEMORY_AI_PROVIDER=stub`). Production: one container of `apps/web` and MongoDB Atlas (vector and
+the stub AI provider inside the app (`MEMORY_AI_PROVIDER=stub`), and the sandbox's stub model provider on 9318 when a
+sandbox run needs it (`scripts/oc-sandbox.sh`, above). Production: one container of `apps/web` and MongoDB Atlas (vector and
 text search are Atlas features). A Dockerfile and CI are still to write.
