@@ -3,6 +3,7 @@ packages:
   - packages/*
   - clients/*
   - .opencode/plugins/*
+  - scripts
 allowBuilds:
   esbuild: true
   msgpackr-extract: false

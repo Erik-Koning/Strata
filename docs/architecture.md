@@ -75,6 +75,28 @@ lock, deletes only what the API acknowledged, and backs off on failure. Proven b
 real processes), and by a real `claude -p` session on 2026-11-14: the block arrived, the prompt and tools were
 captured, `memory_save` worked, and the next session answered from memory.
 
+### Proving the cache
+
+"Cache-read tokens do not drop after turn 2" needs a real provider, so it's a script the operator runs, not a test:
+`pnpm check:cache` (`scripts/check-cache.ts`). In your own shell, with `ANTHROPIC_API_KEY`, `MEMORY_API_URL` and
+`MEMORY_API_TOKEN` set and the app running, it drives one real `claude -p` session for three turns (`--resume` for
+turns 2 and 3) with this repository's plugin loaded (`--installed` uses your installed copy instead, `--model <name>`
+picks the model), and prints each turn's cache-creation and cache-read tokens. It refuses to run without the key or
+with `MEMORY_AI_PROVIDER=stub` (the team's environment), and never prints the key; `--dry-run` shows what it would do.
+
+Before turn 1 it asks `MEMORY_API_URL/api/health` and stops (exit 2) unless the API answers ok: with the API down the
+plugin injects nothing, and a pass would prove nothing. `ANTHROPIC_API_KEY` stays in your shell; it isn't in
+`.env.example` and never goes in a file.
+
+Reading it: **PASS** (exit 0) when turn 3's cache-read tokens are not lower than turn 2's: nothing already sent
+changed. **FAIL** (exit 1): turn 3 re-created what turn 2 read from the cache, or turn 1 wrote the cache and turn 2
+read none of it; either way bytes already sent changed (the frozen block, the tool list or an old message).
+**INCONCLUSIVE** (exit 2, with the reason): turn 1 wrote nothing to the cache and turn 2 read nothing (the
+conversation is below the model's minimum cacheable length, or the provider didn't cache); a turn made more than one
+model call (`num_turns` isn't 1, so its totals could hide a drop); or a turn failed, with what `claude` said. The
+session is real: its prompts are captured in your Strata like any other. For OpenCode, once its plugin exists, the
+same three turns apply, reading the cache-read tokens OpenCode records on each assistant message.
+
 ## The OpenCode plugin
 
 `.opencode/plugins/memory` (`@strata/opencode`, in the pnpm workspace, typechecked, linted and tested like the rest).
