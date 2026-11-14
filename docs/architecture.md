@@ -43,14 +43,20 @@ Recall uses it where it's ready and the text index otherwise.
 
 1. A client sends events (`prompt`, `assistant`, `tool`, `transcript`, `session`, `event`). The API stores each once
    and redacts it again.
-2. **Extract** (`server/memory/extract.ts`, inline after ingest for now): a sentence that states a preference, a
+2. **Extract** (`server/memory/extract.ts`, inline after ingest and as the runner's first stage): a sentence that states a preference, a
    convention, a decision or a fact to remember becomes a memory. What the user said in their own turn is `active`
    and `explicit`. Anything else is a `candidate` (`inferred`) until a person keeps it.
 3. Duplicates are caught by `textKey`, a hash of the normalized text within a scope.
 4. `memory_save` and "Add a memory" make `active`, `explicit` memories directly.
 
-Still to build, in the brief's order: dedupe beyond identical text, real embeddings, summarize, score and policy as
-scheduled jobs (`POST /api/jobs/run`), and the real AI providers behind `server/ai/provider.ts`.
+The jobs runner (`server/jobs/`) runs the stages in the brief's order (extract > dedupe > embed > summarize > score >
+policy), one file each, under a lock, recording each run in `job_runs` and what it changed in the audit log.
+`POST /api/jobs/run` takes the service token only (an API key is 403) and answers 409 while a run is in progress. In
+development `instrumentation.ts` runs it every `JOBS_INTERVAL_MS` (30 s; 0 turns it off); in production the host's
+cron calls the route. Extract runs inline on ingest too (the same function), so the stage only picks up what that missed.
+
+Still to build, in the brief's order: dedupe beyond identical text and real embeddings (#15), summarize, score and
+policy (#16), which fill the runner's placeholder stages, and the real AI providers behind `server/ai/provider.ts`.
 
 ## The Claude Code client, and the cache
 

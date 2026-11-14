@@ -119,6 +119,26 @@ export type SaveRequest = z.infer<typeof SaveRequest>;
 export const SaveResponse = z.object({ memory: MemoryHit });
 export type SaveResponse = z.infer<typeof SaveResponse>;
 
+// POST /api/jobs/run (service token only): one pass of the pipeline, stage by stage, in the brief's order.
+export const JOB_STAGES = ["extract", "dedupe", "embed", "summarize", "score", "policy"] as const;
+export type JobStage = (typeof JOB_STAGES)[number];
+// What a stage did: how many documents it read, how many it changed, and why it stopped if it failed.
+export const StageReport = z.object({
+  processed: z.number().int(),
+  changed: z.number().int(),
+  ms: z.number().int(),
+  error: z.string().optional(),
+});
+export type StageReport = z.infer<typeof StageReport>;
+export const JobRunResponse = z.object({
+  runId: z.string(),
+  startedAt: z.string(),
+  finishedAt: z.string(),
+  status: z.enum(["ok", "failed"]),
+  stages: z.record(z.enum(JOB_STAGES), StageReport),
+});
+export type JobRunResponse = z.infer<typeof JobRunResponse>;
+
 // Every error, from every route.
 export const ErrorResponse = z.object({
   error: z.object({ code: z.string(), message: z.string(), issues: z.array(z.unknown()).optional() }),

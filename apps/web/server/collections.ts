@@ -1,5 +1,5 @@
 // The documents the app keeps, and a typed handle on each collection. Only the API touches these.
-import type { EventKind, MemoryKind, MemoryStatus, Scope, TrustLevel } from "@strata/contracts";
+import type { EventKind, JobStage, MemoryKind, MemoryStatus, Scope, StageReport, TrustLevel } from "@strata/contracts";
 import type { Collection, ObjectId } from "mongodb";
 import { db } from "./db.ts";
 
@@ -16,6 +16,9 @@ export interface EventDoc {
   client: string | null;
   // Set once a job has read it (extract), so it's read once.
   processedAt?: Date | null;
+  // Set while extract is reading it, so the inline extract and the runner never read the same event at once; a claim
+  // older than a few minutes (a crash mid-read) lapses and the event is read again.
+  claimedAt?: Date | null;
 }
 
 export interface MemoryDoc {
@@ -54,7 +57,14 @@ export interface SummaryDoc {
 export interface AuditDoc {
   _id?: ObjectId;
   actor: { kind: "user" | "service" | "key"; id: string; label: string };
-  action: "memory.save" | "memory.forget" | "memory.compress" | "memory.promote" | "key.create" | "key.revoke";
+  action:
+    | "memory.save"
+    | "memory.forget"
+    | "memory.compress"
+    | "memory.promote"
+    | "key.create"
+    | "key.revoke"
+    | "job.run";
   targetIds: string[];
   scope: Partial<Scope> | null;
   detail: Record<string, unknown>;
@@ -74,10 +84,30 @@ export interface ApiKeyDoc {
   revokedAt: Date | null;
 }
 
+// One pass of the jobs runner (POST /api/jobs/run, or the development interval): when, and what each stage did.
+export interface JobRunDoc {
+  _id: ObjectId;
+  trigger: "route" | "interval" | "test";
+  startedAt: Date;
+  finishedAt: Date | null;
+  status: "running" | "ok" | "failed";
+  stages: Partial<Record<JobStage, StageReport>>;
+  errors: { stage: JobStage; message: string }[];
+}
+
+// The runner's lock: one document, held until `until` (a lease, so a run that died doesn't hold it forever).
+export interface JobLockDoc {
+  _id: string;
+  runId: ObjectId;
+  until: Date;
+}
+
 export const events = (): Collection<EventDoc> => db().collection<EventDoc>("memory_events");
 export const memories = (): Collection<MemoryDoc> => db().collection<MemoryDoc>("memories");
 export const summaries = (): Collection<SummaryDoc> => db().collection<SummaryDoc>("memory_summaries");
 export const audits = (): Collection<AuditDoc> => db().collection<AuditDoc>("memory_audit");
+export const jobRuns = (): Collection<JobRunDoc> => db().collection<JobRunDoc>("job_runs");
+export const jobLocks = (): Collection<JobLockDoc> => db().collection<JobLockDoc>("job_locks");
 export const apiKeys = (): Collection<ApiKeyDoc> => db().collection<ApiKeyDoc>("api_keys");
 
 export const VECTOR_INDEX = "memories_embedding";
