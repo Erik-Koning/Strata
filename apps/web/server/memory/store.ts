@@ -35,6 +35,7 @@ export async function addMemory(input: NewMemory): Promise<{ memory: MemoryDoc; 
       );
       return { memory: { ...existing, status: "active", trust: input.trust }, created: false };
     }
+    await seenAgain(existing, input.provenance.sessionID);
     return { memory: existing, created: false };
   }
   const ai = provider();
@@ -59,6 +60,16 @@ export async function addMemory(input: NewMemory): Promise<{ memory: MemoryDoc; 
   };
   await memories().insertOne(memory);
   return { memory, created: true };
+}
+
+// The same words from another session: evidence the score stage counts, and a fresh start for policy's expiry. Its
+// status, text and trust stay as they are; the same session saying it again counts once.
+async function seenAgain(existing: MemoryDoc, sessionID: string | null): Promise<void> {
+  if (!sessionID || sessionID === existing.provenance.sessionID) return;
+  await memories().updateOne(
+    { _id: existing._id, alsoSeenIn: { $ne: sessionID } },
+    { $push: { alsoSeenIn: { $each: [sessionID], $slice: -20 } }, $set: { updatedAt: new Date() } },
+  );
 }
 
 export const textKey = (text: string): string => createHash("sha1").update(normalize(text)).digest("hex");

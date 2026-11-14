@@ -22,7 +22,13 @@ export async function compress(
       .toArray()
   ).map((e) => e.id);
   const _id = new ObjectId();
-  await summaries().insertOne({ _id, sessionID, scope, summary, sourceIds, createdAt: new Date() });
+  const now = new Date();
+  await summaries().insertOne({ _id, sessionID, scope, summary, sourceIds, source: "compaction", createdAt: now });
+  // Covered: the summarize stage rolls up only what comes after.
+  await events().updateMany(
+    { id: { $in: sourceIds }, "scope.user": scope.user, summarizedAt: null },
+    { $set: { summarizedAt: now } },
+  );
   await audit({
     actor,
     action: "memory.compress",

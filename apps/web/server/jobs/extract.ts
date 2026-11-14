@@ -12,6 +12,8 @@ import type { Stage, StageResult } from "./stage.ts";
 const READ = new Set<EventDoc["kind"]>(["prompt", "assistant"]);
 // A claim older than this (the reader crashed) lapses, and the event is read again.
 const CLAIM_LAPSES_MS = 5 * 60_000;
+// Tries at an event that fails before it's left.
+export const EXTRACT_ATTEMPTS = 3;
 
 const unclaimed = (): Filter<EventDoc> => ({
   processedAt: null,
@@ -41,12 +43,36 @@ export async function extractEvents(filter: Filter<EventDoc>, limit: number): Pr
       { $set: { claimedAt: new Date() } },
     );
     if (claim.modifiedCount !== 1) continue;
-    for (const id of await memoriesFrom(event)) {
+    result.processed++;
+    let made: string[];
+    try {
+      made = await memoriesFrom(event);
+    } catch (error) {
+      // One event that fails doesn't stop the rest. It's read again on a later run, and after a few tries it's marked
+      // read and left (`extractFailedAt`), so it isn't retried until it expires. The detail only in the server log.
+      const attempts = (event.extractAttempts ?? 0) + 1;
+      const giveUp = attempts >= EXTRACT_ATTEMPTS;
+      console.error(
+        `jobs: extract: event ${event.id} failed (attempt ${attempts}${giveUp ? ", giving up" : ""}):`,
+        error,
+      );
+      await events().updateOne(
+        { _id: event._id },
+        {
+          $set: {
+            claimedAt: null,
+            extractAttempts: attempts,
+            ...(giveUp ? { processedAt: new Date(), extractFailedAt: new Date() } : {}),
+          },
+        },
+      );
+      continue;
+    }
+    for (const id of made) {
       result.changed++;
       result.changedIds.push(id);
     }
     await events().updateOne({ _id: event._id }, { $set: { processedAt: new Date(), claimedAt: null } });
-    result.processed++;
   }
   return result;
 }

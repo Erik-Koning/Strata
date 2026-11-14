@@ -52,6 +52,11 @@ export async function runPipeline({
       stages: {},
       errors: [],
     };
+    // A run still marked running holds no lock now: it died (a crash, a restart). Its record says so.
+    await jobRuns().updateMany(
+      { status: "running", _id: { $ne: runId } },
+      { $set: { status: "failed", finishedAt: run.startedAt, abandoned: true } },
+    );
     await jobRuns().insertOne(run);
     const changedIds: string[] = [];
     for (const name of JOB_STAGES) {
@@ -82,7 +87,8 @@ export async function runPipeline({
       await audit({
         actor: RUNNER,
         action: "job.run",
-        targetIds: changedIds,
+        // Once each, though several stages changed it.
+        targetIds: [...new Set(changedIds)],
         scope: null,
         detail: { runId: runId.toHexString(), trigger, changed: Object.fromEntries(counts(run)) },
       });
