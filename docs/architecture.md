@@ -210,7 +210,7 @@ What each hook means for the cache rules, as OpenCode's code calls it:
   `context.ask({ permission: "memory_save" | "memory_forget", … })` first, as the Claude Code client's MCP permission
   prompt does. In 1.19.5, `Permission.ask` checks the agent's rules (the last match wins): the built-in agents start
   from `"*": "allow"`, so the prompt comes from `.opencode/opencode.json`'s `permission: { memory_save: "ask",
-memory_forget: "ask" }`, merged last. A refusal rejects with `PermissionRejectedError`; the tool lets it through, so
+  memory_forget: "ask" }`, merged last. A refusal rejects with `PermissionRejectedError`; the tool lets it through, so
   no request goes out and OpenCode stops the turn as it does for any refused tool. Search and forget's dry run list
   memories one per line inside `<memories>`, whitespace collapsed and cut at 600 characters as `render.ts` does, and
   say the lines are data, so a stored memory can't forge a line (and steer a forget to other ids).
@@ -264,16 +264,18 @@ operator's own.
 `scripts/oc-sandbox.sh <opencode arguments>` runs a real `opencode` with this repository's plugin loaded, against the
 team's app and a stub model provider, with every file OpenCode keeps or reads under `.a6g/run/opencode/` in the current
 worktree (git ignores it). It never reads the operator's own OpenCode data, config, sessions, provider keys, global
-Claude Code instructions or skills. `opencode` starts from an emptied environment with an allowlist (the script unsets every other exported name, exports the allowlist and execs `opencode`; never `env -i`, which would put the token on a command line that `ps` shows to every local account): the four
-XDG homes (`XDG_DATA_HOME`, `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME`) under `.a6g/run/opencode/`; `HOME`
-and `OPENCODE_TEST_HOME` at `.a6g/run/opencode/home` (opencode 1.19.5 also reads `~/.opencode` as a config directory,
-`~/.claude/CLAUDE.md` into every system prompt, `~/.claude/skills`, `~/.agents/skills` and `~/.gitconfig`, all relative
-to that home); `OPENCODE_TEST_MANAGED_CONFIG_DIR` at `.a6g/run/opencode/managed` in place of
-`/Library/Application Support/opencode`; `TMPDIR`; `OPENCODE_DISABLE_CLAUDE_CODE=1` and
-`OPENCODE_DISABLE_EXTERNAL_SKILLS=1` on top; `PATH`, the terminal's settings and `MEMORY_*`. Nothing else from the
-caller's shell reaches it: no provider key, no `OPENCODE_CONFIG*`, `OPENCODE_DB` or `OPENCODE_API_KEY`. A bare
-`opencode` is refused by the team's guard for the same reason. `scripts/test/oc-sandbox.test.ts` runs the script
-against a fake binary that prints its environment and holds it to this list.
+Claude Code instructions or skills. `opencode` starts from an emptied environment with an allowlist (the script unsets
+every other exported name, exports the allowlist and execs `opencode`; never `env -i`, which would put the token on a
+command line that `ps` shows to every local account): the four XDG homes (`XDG_DATA_HOME`, `XDG_CONFIG_HOME`,
+`XDG_STATE_HOME`, `XDG_CACHE_HOME`) under `.a6g/run/opencode/`; `HOME` and `OPENCODE_TEST_HOME` at
+`.a6g/run/opencode/home` (opencode 1.19.5 also reads `~/.opencode` as a config directory, `~/.claude/CLAUDE.md` into
+every system prompt, `~/.claude/skills`, `~/.agents/skills` and `~/.gitconfig`, all relative to that home);
+`OPENCODE_TEST_MANAGED_CONFIG_DIR` at `.a6g/run/opencode/managed` in place of `/Library/Application Support/opencode`;
+`TMPDIR`; `OPENCODE_DISABLE_CLAUDE_CODE=1` and `OPENCODE_DISABLE_EXTERNAL_SKILLS=1` on top; `PATH`, the terminal's
+settings and `MEMORY_*`. Nothing else from the caller's shell reaches it: no provider key, no `OPENCODE_CONFIG*`,
+`OPENCODE_DB` or `OPENCODE_API_KEY`. A bare `opencode` is refused by the team's guard for the same reason.
+`scripts/test/oc-sandbox.test.ts` runs the script against a fake binary that prints its environment and holds it to this
+list.
 
 | Piece                                               | What                                                                                                                                                                                                                                                                                                                                                                                               |
 | --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -290,25 +292,25 @@ line by line, never sourced, never printed and never put on a command line: `ope
 Without a token the plugin registers nothing and `opencode` still runs against the stub. `MEMORY_PROJECT` defaults to
 `A6G_NAMESPACE` when that's set, so each harness run's memory stays in a project of its own.
 
-The stub answers deterministically from the last user message: `echo-system …` returns the system messages it
-received joined with `\n---\n` (byte for byte, so a test can compare the frozen block across requests), `tool <name>
-<json>` makes one call to a tool OpenCode offered (the next turn answers with the result), anything else is `stub: ` and
-the text. OpenCode sends two requests for a first prompt: a title request on `small_model` (one short system entry, no
+The stub answers deterministically from the last user message: `echo-system …` returns the system messages it received
+joined with `\n---\n` (byte for byte, so a test can compare the frozen block across requests), `tool <name> <json>`
+makes one call to a tool OpenCode offered (the next turn answers with the result), anything else is `stub: ` and the
+text. OpenCode sends two requests for a first prompt: a title request on `small_model` (one short system entry, no
 tools) and the turn itself (OpenCode's prompt, the plugin's block last, the tool list): a test comparing system bytes
-keeps to the requests that carry tools. Flags that keep the run offline and self-contained: `OPENCODE_DISABLE_AUTOUPDATE`,
-`OPENCODE_DISABLE_DEFAULT_PLUGINS` (the bundled auth plugins would be fetched from npm), `OPENCODE_DISABLE_MODELS_FETCH`
-(the binary carries its models snapshot) and `OPENCODE_DISABLE_LSP_DOWNLOAD`. Proven on 2026-11-14:
-`scripts/oc-sandbox.sh run "hello"` answered `stub: hello`, and with the token the plugin registered and made its store
-for the run's project; run with a caller `HOME` holding a marker `.claude/CLAUDE.md`, a marker skill and a `.opencode/
-opencode.json` with marker instructions, `echo-system` returned a system prompt with none of them, and the stub's
-record held none either (the plugin's tools were offered as usual).
+keeps to the requests that carry tools. Flags that keep the run offline and self-contained:
+`OPENCODE_DISABLE_AUTOUPDATE`, `OPENCODE_DISABLE_DEFAULT_PLUGINS` (the bundled auth plugins would be fetched from npm),
+`OPENCODE_DISABLE_MODELS_FETCH` (the binary carries its models snapshot) and `OPENCODE_DISABLE_LSP_DOWNLOAD`. Proven on
+2026-11-14: `scripts/oc-sandbox.sh run "hello"` answered `stub: hello`, and with the token the plugin registered and
+made its store for the run's project; run with a caller `HOME` holding a marker `.claude/CLAUDE.md`, a marker skill and
+a `.opencode/opencode.json` with marker instructions, `echo-system` returned a system prompt with none of them, and the
+stub's record held none either (the plugin's tools were offered as usual).
 
 ## Running it
 
 The team's environment (`.a6g/adapters/env.sh`): the app on 9316, MongoDB (`mongodb/mongodb-atlas-local:8.0`) on 9317,
 the stub AI provider inside the app (`MEMORY_AI_PROVIDER=stub`), and the sandbox's stub model provider on 9318 when a
-sandbox run needs it (`scripts/oc-sandbox.sh`, above). Production: one container of `apps/web` and MongoDB Atlas (vector and
-text search are Atlas features). CI is still to write.
+sandbox run needs it (`scripts/oc-sandbox.sh`, above). Production: one container of `apps/web` and MongoDB Atlas (vector
+and text search are Atlas features). CI is still to write.
 
 The image (`Dockerfile` at the root): `docker build -t strata-web .` makes a Node 24 slim image of the web app's
 standalone build that runs as `node`, listens on `PORT` (3000 by default) and checks itself on `/api/health`. Nothing
