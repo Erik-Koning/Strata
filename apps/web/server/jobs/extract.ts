@@ -54,7 +54,7 @@ export async function extractEvents(filter: Filter<EventDoc>, limit: number): Pr
       const giveUp = attempts >= EXTRACT_ATTEMPTS;
       console.error(
         `jobs: extract: event ${event.id} failed (attempt ${attempts}${giveUp ? ", giving up" : ""}):`,
-        error,
+        error instanceof Error ? error.message : String(error),
       );
       await events().updateOne(
         { _id: event._id },
