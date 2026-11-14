@@ -10,17 +10,19 @@
   "scripts": {
     "dev": "pnpm --filter @strata/web run dev",
     "build": "pnpm --filter @strata/claude-code run build && pnpm --filter @strata/web run build",
-    "typecheck": "pnpm -r --workspace-concurrency=1 run typecheck",
+    "typecheck": "pnpm -r --workspace-concurrency=1 run typecheck && tsc -p e2e",
     "lint": "biome check .",
     "format": "biome check --write .",
     "test": "pnpm -r --workspace-concurrency=1 run test",
     "test:db": "pnpm --filter @strata/web run test:db",
     "test:acceptance": "pnpm --filter @strata/claude-code run test:acceptance",
     "db:indexes": "pnpm --filter @strata/web run db:indexes",
-    "db:seed": "pnpm --filter @strata/web run db:seed"
+    "db:seed": "pnpm --filter @strata/web run db:seed",
+    "test:e2e": "playwright test"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.7",
+    "@playwright/test": "1.65.1",
     "@types/node": "26.6.6",
     "typescript": "7.0.2",
     "vitest": "5.1.0"
