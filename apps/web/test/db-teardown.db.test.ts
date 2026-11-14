@@ -39,14 +39,24 @@ async function account(email: string) {
   const userId = _id.toHexString();
   const keyId = new ObjectId();
   await db().collection("user").insertOne({ _id, email, name: email });
-  await db().collection("session").insertOne({ userId: _id, token: randomBytes(8).toString("hex") });
+  await db()
+    .collection("session")
+    .insertOne({ userId: _id, token: randomBytes(8).toString("hex") });
   await db().collection("account").insertOne({ userId: _id, providerId: "credential" });
   const scope = { org: "default", project: "acme/api", user: userId };
-  await db().collection("memories").insertOne({ scope, text: `memory of ${email}` });
-  await db().collection("memory_events").insertOne({ scope, text: `event of ${email}` });
-  await db().collection("memory_summaries").insertOne({ scope, text: `summary of ${email}` });
+  await db()
+    .collection("memories")
+    .insertOne({ scope, text: `memory of ${email}` });
+  await db()
+    .collection("memory_events")
+    .insertOne({ scope, text: `event of ${email}` });
+  await db()
+    .collection("memory_summaries")
+    .insertOne({ scope, text: `summary of ${email}` });
   await db().collection("api_keys").insertOne({ _id: keyId, userId, name: "key" });
-  await db().collection("memory_audit").insertOne({ scope, actor: { id: userId }, action: "save" });
+  await db()
+    .collection("memory_audit")
+    .insertOne({ scope, actor: { id: userId }, action: "save" });
   // An entry the account's key made in a scope that isn't the account's own.
   await db()
     .collection("memory_audit")
@@ -74,7 +84,7 @@ async function left(userId: string) {
 }
 const whole = { user: 1, session: 1, account: 1, memories: 1, memory_events: 1, memory_summaries: 1, api_keys: 1 };
 
-let ids: Record<string, string>;
+let ids: Record<"run" | "runOther" | "longer" | "other" | "seed" | "person", string>;
 beforeEach(async () => {
   await db().dropDatabase();
   ids = {
