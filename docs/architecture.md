@@ -152,9 +152,12 @@ text search are Atlas features). CI is still to write.
 The image (`Dockerfile` at the root): `docker build -t strata-web .` makes a Node 24 slim image of the web app's
 standalone build that runs as `node`, listens on `PORT` (3000 by default) and checks itself on `/api/health`. Nothing
 is baked in; give it `MONGODB_URI`, `MEMORY_API_TOKEN` (optional: people use API keys), `MEMORY_AI_PROVIDER` (`stub`
-unless set, with the provider's own key), `BETTER_AUTH_SECRET` and `BETTER_AUTH_URL` at run time:
-`docker run -p 3000:3000 -e MONGODB_URI -e BETTER_AUTH_SECRET -e BETTER_AUTH_URL … strata-web`.
+unless set, with the provider's own key), `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL` and `PUBLIC_PLUGIN_SOURCE` at run
+time: `docker run -p 3000:3000 -e MONGODB_URI -e BETTER_AUTH_SECRET -e BETTER_AUTH_URL -e PUBLIC_PLUGIN_SOURCE …
+strata-web`.
 
 To release: build the image, run `docker run --rm -e MONGODB_URI strata-web pnpm db:indexes` against the release's
 database (idempotent; it waits for the vector index and exits 1 if it isn't queryable), then replace the running
-container. `db:seed` isn't in the image: it's for the team's environment.
+container, with `PUBLIC_PLUGIN_SOURCE` set to the repository's git URL: /connect tells people to install the plugin
+from it, and without it shows no source at all (the container's own path means nothing on their machines). `db:seed`
+isn't in the image: it's for the team's environment.

@@ -1,4 +1,5 @@
 // The app's settings, read once from the environment and checked. Every name is in .env.example with no value.
+import { dirname, resolve } from "node:path";
 import { z } from "zod";
 
 const Settings = z.object({
@@ -11,6 +12,8 @@ const Settings = z.object({
   PORT: z.coerce.number().int().positive().default(9316),
   // How often the development server runs the jobs (ms); 0 turns the interval off. Production uses its host's cron.
   JOBS_INTERVAL_MS: z.coerce.number().int().min(0).default(30_000),
+  // Where people get the plugin from, shown on /connect: a git URL or a path on their machines.
+  PUBLIC_PLUGIN_SOURCE: z.string().trim().optional(),
 });
 
 export interface Config {
@@ -20,6 +23,17 @@ export interface Config {
   authSecret: string;
   baseURL: string;
   jobsIntervalMs: number;
+  // What /connect tells people to install the plugin from; null when nothing usable is known (see pluginSource).
+  pluginSource: string | null;
+}
+
+// Where the plugin is: this repository, which is also a Claude Code plugin marketplace (.claude-plugin/marketplace.json).
+// The setting wins. Without it, only a development server, run from the checkout, knows a path people can use: anywhere
+// else the working directory is the server's own (in the image, /app/apps/web), which doesn't exist on their machines.
+export function pluginSource(setting: string | undefined, nodeEnv: string | undefined, cwd: string): string | null {
+  if (setting) return setting;
+  if (nodeEnv !== "development") return null;
+  return cwd.endsWith("/apps/web") ? dirname(dirname(cwd)) : resolve(/*turbopackIgnore: true*/ cwd);
 }
 
 let cached: Config | null = null;
@@ -42,6 +56,7 @@ export function config(): Config {
     authSecret,
     baseURL: env.BETTER_AUTH_URL ?? `http://localhost:${env.PORT}`,
     jobsIntervalMs: env.JOBS_INTERVAL_MS,
+    pluginSource: pluginSource(env.PUBLIC_PLUGIN_SOURCE || undefined, process.env.NODE_ENV, process.cwd()),
   };
   return cached;
 }
