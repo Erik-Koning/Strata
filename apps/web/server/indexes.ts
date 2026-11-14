@@ -3,17 +3,27 @@
 // runs it), which becomes queryable a little after it's created: `wait` polls until it is.
 
 import { provider } from "./ai/provider.ts";
-import { apiKeys, audits, events, memories, summaries, VECTOR_INDEX } from "./collections.ts";
+import { apiKeys, audits, events, jobRuns, memories, summaries, VECTOR_INDEX } from "./collections.ts";
 import { db } from "./db.ts";
 
 const EVENT_TTL_SECONDS = 30 * 24 * 60 * 60;
+// The development interval records a run every 30 s; two weeks of them is plenty to look back on.
+const RUN_TTL_SECONDS = 14 * 24 * 60 * 60;
 
 export async function ensureIndexes({
   wait = false,
   timeoutMs = 120_000,
 } = {}): Promise<{ vector: "ready" | "pending" | "unavailable" }> {
   const existing = new Set((await db().listCollections({}, { nameOnly: true }).toArray()).map((c) => c.name));
-  for (const name of ["memory_events", "memories", "memory_summaries", "memory_audit", "api_keys"])
+  for (const name of [
+    "memory_events",
+    "memories",
+    "memory_summaries",
+    "memory_audit",
+    "api_keys",
+    "job_runs",
+    "job_locks",
+  ])
     if (!existing.has(name))
       await db()
         .createCollection(name)
@@ -24,6 +34,8 @@ export async function ensureIndexes({
     events().createIndex({ receivedAt: 1 }, { expireAfterSeconds: EVENT_TTL_SECONDS, name: "received_ttl" }),
     events().createIndex({ "scope.user": 1, sessionID: 1, ts: 1 }, { name: "by_session" }),
     events().createIndex({ "scope.user": 1, receivedAt: -1 }, { name: "by_user_recent" }),
+    // The extract stage's cursor: events not read yet, oldest first.
+    events().createIndex({ processedAt: 1, receivedAt: 1 }, { name: "unprocessed" }),
     memories().createIndex(
       { "scope.org": 1, "scope.user": 1, "scope.project": 1, status: 1, _id: 1 },
       { name: "by_scope" },
@@ -38,6 +50,7 @@ export async function ensureIndexes({
     summaries().createIndex({ sourceIds: 1 }, { name: "by_source" }),
     audits().createIndex({ ts: -1 }, { name: "recent" }),
     audits().createIndex({ "actor.id": 1, ts: -1 }, { name: "by_actor" }),
+    jobRuns().createIndex({ startedAt: 1 }, { expireAfterSeconds: RUN_TTL_SECONDS, name: "started_ttl" }),
     apiKeys().createIndex({ hash: 1 }, { unique: true, name: "hash_unique" }),
     apiKeys().createIndex({ userId: 1, createdAt: -1 }, { name: "by_user" }),
   ]);

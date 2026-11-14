@@ -9,6 +9,8 @@ const Settings = z.object({
   BETTER_AUTH_SECRET: z.string().min(32).optional(),
   BETTER_AUTH_URL: z.string().url().optional(),
   PORT: z.coerce.number().int().positive().default(9316),
+  // How often the development server runs the jobs (ms); 0 turns the interval off. Production uses its host's cron.
+  JOBS_INTERVAL_MS: z.coerce.number().int().min(0).default(30_000),
 });
 
 export interface Config {
@@ -17,6 +19,7 @@ export interface Config {
   aiProvider: "stub" | "openai" | "anthropic";
   authSecret: string;
   baseURL: string;
+  jobsIntervalMs: number;
 }
 
 let cached: Config | null = null;
@@ -38,6 +41,7 @@ export function config(): Config {
     aiProvider: env.MEMORY_AI_PROVIDER,
     authSecret,
     baseURL: env.BETTER_AUTH_URL ?? `http://localhost:${env.PORT}`,
+    jobsIntervalMs: env.JOBS_INTERVAL_MS,
   };
   return cached;
 }
