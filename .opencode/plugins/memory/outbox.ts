@@ -162,6 +162,8 @@ export function makeOutbox(ctx: MemoryContext): Outbox {
   // The status of the last failed /api/memory/events call (index.ts reports it), read right after a call returns null.
   let lastStatus: number | null = null;
   let running: Promise<FlushResult> | null = null;
+  // Unreadable outbox entries already reported: each is warned about once per process, not on every tick.
+  const reported = new Set<string>();
 
   // Streaming text of messages not yet complete: messageID → (partID → text). User messages' ids are kept so their
   // parts (captured from chat.message already) are never taken for the model's.
@@ -318,9 +320,11 @@ export function makeOutbox(ctx: MemoryContext): Outbox {
     }
     store.delete(BACKOFF);
     if (dead) log("warn", `set aside ${dead} event(s) the API refused`, { dead });
-    if (unreadable.size)
-      log("warn", `passed over ${unreadable.size} outbox entr(ies) that can't be read`, {
-        unreadable: unreadable.size,
+    const news = [...unreadable].filter((key) => !reported.has(key));
+    for (const key of news) reported.add(key);
+    if (news.length)
+      log("warn", `passed over ${news.length} outbox entr(ies) that can't be read`, {
+        unreadable: news.length,
       });
     return { sent, dead, left: pending() };
   }

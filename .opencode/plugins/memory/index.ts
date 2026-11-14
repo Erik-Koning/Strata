@@ -46,11 +46,15 @@ function guarded<Args extends unknown[]>(
     try {
       await handler(...args);
     } catch (error) {
-      log("error", `${name} failed; the session goes on without memory`, {
-        error: error instanceof Error ? error.message : String(error),
-      });
+      logFailure(log, name, error);
     }
   };
+}
+
+function logFailure(log: Log, name: string, error: unknown): void {
+  log("error", `${name} failed; the session goes on without memory`, {
+    error: error instanceof Error ? error.message : String(error),
+  });
 }
 
 // The server, with the environment it reads made explicit so the tests can hand it their own.
@@ -89,8 +93,13 @@ export function makeServer(env: Env = process.env, timing: { flushMs?: number } 
     return {
       event: guarded(log, "event", (event) => outbox.onEvent(event)),
       "chat.message": guarded(log, "chat.message", async (hookInput, output) => {
-        // Capture first, so what's stored is what the user typed, before recall adds its part.
-        await outbox.onUserMessage(hookInput, output);
+        // Capture first, so what's stored is what the user typed, before recall adds its part. Its own catch: a
+        // capture error must not skip the frozen block, or the session would go on without memory for good.
+        try {
+          await outbox.onUserMessage(hookInput, output);
+        } catch (error) {
+          logFailure(log, "capture", error);
+        }
         // Then the frozen block, before this prompt's first model request: the system hook only reads what's kept.
         await freeze.ensure(hookInput.sessionID);
         await recall.onUserMessage(hookInput, output);

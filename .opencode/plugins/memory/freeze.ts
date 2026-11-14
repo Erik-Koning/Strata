@@ -53,7 +53,8 @@ function keep(store: Store, sessionID: string, block: string): void {
   store.set(key(sessionID), JSON.stringify({ block }));
 }
 
-// Whether the session already has messages, from the local OpenCode server (never Strata). Anything but a clear "no"
+// Whether the session already has messages, from the local OpenCode server (never Strata). One message is enough to
+// know, so a long session's whole history isn't loaded. Anything but a clear "no"
 // (an error, a strange answer, no answer within the budget) counts as yes: freezing empty is the safe side.
 async function hasHistory(ctx: MemoryContext, sessionID: string): Promise<boolean> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -61,7 +62,10 @@ async function hasHistory(ctx: MemoryContext, sessionID: string): Promise<boolea
     const timeout = new Promise<"timeout">((done) => {
       timer = setTimeout(() => done("timeout"), MS.frozen);
     });
-    const answer = await Promise.race([ctx.client.session.messages({ path: { id: sessionID } }), timeout]);
+    const answer = await Promise.race([
+      ctx.client.session.messages({ path: { id: sessionID }, query: { limit: 1 } }),
+      timeout,
+    ]);
     if (answer === "timeout") return true;
     const { data, error } = answer as { data?: unknown; error?: unknown };
     return Boolean(error) || !Array.isArray(data) || data.length > 0;

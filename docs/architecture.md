@@ -188,9 +188,10 @@ What each hook means for the cache rules, as OpenCode's code calls it:
   store only. The block is fetched in `chat.message`, after capture and before recall (`freeze.ensure`): once per
   session, `GET /api/memory/frozen` within 800 ms, rendered by the contracts' `renderFrozen` and kept as `fz:<sessionID>`,
   so a restarted OpenCode sends the same bytes. It freezes empty (and an empty block pushes nothing) when the fetch
-  fails, or when the session already has messages (read from the local OpenCode server; an unreadable history counts
-  as one), since new bytes in front of a conversation under way would break its cache. Only compaction refreshes it
-  (`freeze.refresh`), keeping the old block when that fetch fails.
+  fails, or when the session already has messages (read from the local OpenCode server, one message at most; an
+  unreadable history counts as one), since new bytes in front of a conversation under way would break its cache.
+  Capture has its own catch, so a capture error is logged and the block is still frozen on that first prompt. Only
+  compaction refreshes it (`freeze.refresh`), keeping the old block when that fetch fails.
 - **Per-turn recall.** `chat.message` runs once per new user message, before OpenCode saves it; parts left in
   `output.parts` are saved with it and sent on every later request, unchanged. Editing the user's text part would show
   in the TUI, so recall adds its own text part with `synthetic: true`: the TUI, the web UI, copy, revert and fork all
