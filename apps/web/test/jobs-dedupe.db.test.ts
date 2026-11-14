@@ -243,13 +243,14 @@ describe("a candidate a person keeps", () => {
     expect(await get(older._id)).toMatchObject({ status: "superseded", supersedes: newer._id });
   });
 
-  it("is compared with the memories just older than it, past the scope's 5000 newest", async () => {
+  // 4998: inside the scope's 5000 newest, near their bottom; 5001: past them.
+  it.each([4998, 5001])("is compared with the memories just older than it, under %i newer ones", async (newer) => {
     const older = await add("Tabs, not spaces, for indentation.", "candidate");
     const kept = await add("Use tabs, not spaces, for indentation.", "candidate");
     await dedupe();
-    // 5001 newer memories of the same scope, already compared, near nothing.
+    // Newer memories of the same scope, already compared, near nothing.
     const template = (await get(older._id)) as NonNullable<Awaited<ReturnType<typeof get>>>;
-    const filler = Array.from({ length: 5001 }, (_, i) => {
+    const filler = Array.from({ length: newer }, (_, i) => {
       const embedding = Array.from({ length: 256 }, () => Math.random() - 0.5);
       return {
         ...template,
