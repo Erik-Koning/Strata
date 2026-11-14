@@ -13,7 +13,8 @@ describe("Ago", () => {
   it("renders the time as fixed UTC text on the server, focusable for the keyboard", () => {
     const html = renderToString(createElement(Ago, { at: "2026-11-14T19:59:30.000Z", className: "text-ink-3" }));
     expect(html).toBe(
-      '<time dateTime="2026-11-14T19:59:30.000Z" title="2026-11-14 19:59 UTC" tabindex="0" class="group text-ink-3">' +
+      '<time dateTime="2026-11-14T19:59:30.000Z" title="2026-11-14 19:59 UTC" tabindex="0" class="group self-start focus-visible:outline-hidden! max-sm:-my-3.5 max-sm:inline-block ' +
+        'max-sm:min-w-11 max-sm:py-3.5 text-ink-3">' +
         '<span aria-hidden="false">2026-11-14 19:59 UTC</span></time>',
     );
   });
