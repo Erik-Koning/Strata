@@ -17,7 +17,7 @@ const LIVE_MS = 5 * 60 * 1000;
 // Where the plugin is: this repository, which is also a Claude Code plugin marketplace (.claude-plugin/marketplace.json).
 function repository(): string {
   const cwd = process.cwd();
-  return cwd.endsWith("/apps/web") ? dirname(dirname(cwd)) : resolve(cwd);
+  return cwd.endsWith("/apps/web") ? dirname(dirname(cwd)) : resolve(/*turbopackIgnore: true*/ cwd);
 }
 
 function Step({ n, title, children }: { n: number; title: string; children: React.ReactNode }) {
