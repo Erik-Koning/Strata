@@ -5,3 +5,4 @@
 
 - Never stop a dev server with `pkill -f "next dev"` (or any pattern): it kills the team's app on 9316 and other members' previews too. Stop your own by its port (`lsof -ti :<port> | xargs kill`) or the PID you started. (#32's builder took the team's app down.)
 - The team's MongoDB container (atlas-local) dies with `TooManyFilesOpen, errno 24` when builders' `test:db`, the merge gate and the page checks run at once; every merge's gate then fails on `ECONNREFUSED 127.0.0.1:9317`. When a gate fails that way, check `a6g env status` and the container's log (`docker logs agentic-memory-a6g-mongo`) before blaming the branch; `a6g env up` brings it back, then re-queue the merge. (Task #37 fixes the cause.)
+- The typecheck (next typegen) rewrites `apps/web/next-env.d.ts` between `.next/dev/types` and `.next/types`; `a6g task submit` then refuses ("commit your changes first"). Restore it (`git checkout -- apps/web/next-env.d.ts`), never commit it. #24 is the durable fix.
