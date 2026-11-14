@@ -66,9 +66,9 @@ test("a person signs in, sees what's remembered with its status and provenance, 
     const dialog = page.getByRole("dialog");
     await expect(dialog).toBeVisible();
     await expect(dialog.getByRole("heading", { name: "Forget this memory?" })).toBeVisible();
-    await expect(dialog.getByText("This removes, for good:")).toBeVisible();
+    await expect(dialog.getByText("This can't be undone:")).toBeVisible();
     await expect(
-      dialog.getByRole("listitem").filter({ hasText: "Memories" }).getByText("1", { exact: true }),
+      dialog.getByRole("listitem").filter({ hasText: "Memories removed" }).getByText("1", { exact: true }),
     ).toBeVisible();
     await dialog.getByRole("button", { name: "Forget", exact: true }).click();
     await expect(memoryRow(page, text)).toHaveCount(0);
