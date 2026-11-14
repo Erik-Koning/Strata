@@ -1,7 +1,7 @@
 "use client";
 import { KeyRound, ShieldAlert } from "lucide-react";
 import { useActionState } from "react";
-import { CopyButton } from "../../../components/copy.tsx";
+import { CODE_REGION, CopyButton } from "../../../components/copy.tsx";
 import { ScrollRegion } from "../../../components/scroll-region.tsx";
 import { type KeyState, makeKey } from "./actions.ts";
 
@@ -28,12 +28,8 @@ export function KeyMaker({ origin }: { origin: string }) {
           <p className="flex items-center gap-2 font-medium text-[14px] text-accent-text">
             <ShieldAlert size={16} aria-hidden /> Copy it now: “{state.name}” is shown only this once.
           </p>
-          <div className="mt-3 flex items-center gap-2 rounded-[10px] border border-line bg-surface py-1.5 pr-1.5 pl-3">
-            <ScrollRegion
-              as="code"
-              label="Your new key"
-              className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap font-mono text-[13px]"
-            >
+          <div className="mt-3 flex items-center gap-2 rounded-[10px] border border-line bg-surface p-1 pr-1.5">
+            <ScrollRegion as="code" label="Your new key" className={`${CODE_REGION} whitespace-nowrap`}>
               {state.key}
             </ScrollRegion>
             <CopyButton text={state.key} label="Copy key" />

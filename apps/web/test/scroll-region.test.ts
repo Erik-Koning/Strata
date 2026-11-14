@@ -21,4 +21,10 @@ describe("ScrollRegion", () => {
     const b = renderToStaticMarkup(createElement(CodeLine, { code: "x", label: "Install command" }));
     expect(b).toContain('aria-label="Install command"');
   });
+
+  it("makes each code line a 44px-tall target that fills its row, with padding between the ring and the code", () => {
+    const html = renderToStaticMarkup(createElement(CodeLine, { code: "x" }));
+    const cls = html.match(/<code[^>]*class="([^"]*)"/)?.[1]?.split(" ") ?? [];
+    expect(cls).toEqual(expect.arrayContaining(["scroll-region", "min-h-11", "self-stretch", "items-center", "px-2"]));
+  });
 });
