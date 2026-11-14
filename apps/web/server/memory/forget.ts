@@ -22,7 +22,6 @@ import {
 } from "../collections.ts";
 import { ApiError } from "../http.ts";
 import { normalize } from "./extract.ts";
-import { textKey } from "./store.ts";
 
 export const FORGOTTEN = "[REDACTED:forgotten]";
 
@@ -56,11 +55,11 @@ export async function forget(input: ForgetInput): Promise<ForgetResponse> {
   const eventIds = targets.map((m) => m.provenance?.eventId).filter((id): id is string => Boolean(id));
   const eventFilter = { id: { $in: eventIds }, "scope.org": input.owner.org, "scope.user": input.owner.user };
   if (!ids.length) return { dryRun: input.dryRun, ids, memories: 0, summaries: 0, events: 0 };
-  const { rewrites, rewritten } = await repeats(input.owner, targets, eventIds);
+  const { rewrites, rewritten, holding } = await repeats(input.owner, targets, eventIds);
   const summaryFilter = {
     "scope.org": input.owner.org,
     "scope.user": input.owner.user,
-    sourceIds: { $in: [...ids, ...eventIds, ...rewritten] },
+    $or: [{ sourceIds: { $in: [...ids, ...eventIds, ...rewritten] } }, { _id: { $in: holding } }],
   };
   if (input.dryRun) {
     const [summaryCount, eventCount] = await Promise.all([
@@ -158,21 +157,24 @@ const sameSet = (a: string[], b: string[]) => {
 };
 
 // The person's events, other than the ones being deleted, that hold a forgotten memory's words, each with the words
-// replaced, and their ids (a summary made from one goes too). Looked for in every field of the payload (a tool's arguments, a transcript's messages too) of every event in
-// the sessions the memory names (where it was made, and `alsoSeenIn`) and, since `alsoSeenIn` keeps only the last 20,
-// in every session where an event of the memory's project has the words in its main text. A match counts when its
-// textKey is the memory's: the same words, in any case and spacing. Longer phrases go first, so one forgotten memory
-// that holds another's words is taken whole.
+// replaced, and their ids (a summary made from one goes too). Looked for in every field of the payload (a tool's
+// arguments, a transcript's messages too) of every event in the sessions the memory names (where it was made, and
+// `alsoSeenIn`) and, since `alsoSeenIn` keeps only the last 20, in every session where an event of the memory's project
+// has the words in its main text. Also the ids of the person's summaries in the memory's project whose own text holds
+// the words: a compaction's text comes from the messages the client sends, but its sources only from the events stored
+// by then, so one made before the repeating event was captured doesn't name it. A match counts when it is the memory's
+// words: the same words in any case and spacing, whatever stops end them. Longer phrases go first, so one forgotten
+// memory that holds another's words is taken whole.
 async function repeats(
   owner: ForgetInput["owner"],
   targets: Target[],
   deleted: string[],
-): Promise<{ rewrites: AnyBulkWriteOperation<EventDoc>[]; rewritten: string[] }> {
+): Promise<{ rewrites: AnyBulkWriteOperation<EventDoc>[]; rewritten: string[]; holding: ObjectId[] }> {
   const matchers = targets
-    .map((t) => ({ project: t.scope.project, key: t.textKey, size: normalize(t.text).length, re: phrase(t.text) }))
-    .filter((m): m is { project: string; key: string; size: number; re: Phrase } => Boolean(m.re))
-    .sort((a, b) => b.size - a.size);
-  if (!matchers.length) return { rewrites: [], rewritten: [] };
+    .map((t) => ({ project: t.scope.project, key: words(t.text), re: phrase(t.text) }))
+    .filter((m): m is Matcher => Boolean(m.re))
+    .sort((a, b) => b.key.length - a.key.length);
+  if (!matchers.length) return { rewrites: [], rewritten: [], holding: [] };
   const mine = { "scope.org": owner.org, "scope.user": owner.user };
   const named = targets.flatMap((t) => [t.provenance?.sessionID, ...(t.alsoSeenIn ?? [])]);
   const found: unknown[] = await events().distinct("sessionID", {
@@ -190,9 +192,7 @@ async function repeats(
     const mine = matchers.filter((m) => m.project === event.scope.project);
     let changed = false;
     const payload = walk(event.payload, (text) => {
-      let next = text;
-      for (const m of mine)
-        next = next.replace(new RegExp(m.re.strict, "giu"), (words) => (textKey(words) === m.key ? FORGOTTEN : words));
+      const next = without(text, mine);
       if (next !== text) changed = true;
       return next;
     }) as Record<string, unknown>;
@@ -200,13 +200,47 @@ async function repeats(
     rewrites.push({ updateOne: { filter: { _id: event._id }, update: { $set: { payload } } } });
     rewritten.push(event.id);
   }
-  return { rewrites, rewritten };
+  const candidates = await summaries()
+    .find(
+      { ...mine, $or: matchers.map((m) => ({ "scope.project": m.project, summary: new RegExp(m.re.loose, "i") })) },
+      { projection: { _id: 1, scope: 1, summary: 1 } },
+    )
+    .toArray();
+  const holding = candidates
+    .filter(
+      (s) =>
+        without(
+          s.summary,
+          matchers.filter((m) => m.project === s.scope.project),
+        ) !== s.summary,
+    )
+    .map((s) => s._id);
+  return { rewrites, rewritten, holding };
 }
 
-// The memory's words as a pattern: any case, any run of spacing between words, and the end stops normalize drops.
-// `strict` stops at word edges in any script (a letter, digit or underscore next to it is part of another word, so
-// "cinéma" isn't matched by "ma"), for JavaScript with the u flag; `loose` has no edges, to find candidate sessions in
-// MongoDB, whose driver drops the u flag. Every match is checked by textKey before it's replaced.
+interface Matcher {
+  project: string;
+  key: string;
+  re: Phrase;
+}
+
+// The text with every match of the memories' words replaced by the marker.
+function without(text: string, matchers: Matcher[]): string {
+  let next = text;
+  for (const m of matchers)
+    next = next.replace(new RegExp(m.re.strict, "giu"), (found) => (words(found) === m.key ? FORGOTTEN : found));
+  return next;
+}
+
+// The words a memory says, as textKey compares them (any case, any spacing), with every stop or space at the end
+// dropped: normalize drops only the last run of stops, so "closed. ." would keep one and not match "closed!".
+const words = (text: string): string => normalize(text).replace(/[\s.!]+$/, "");
+
+// The memory's words as a pattern: any case, any run of spacing between words, and any stops after the last word
+// (the phrase is built without them, so "closed." finds "closed!"). `strict` stops at word edges in any script (a
+// letter, digit or underscore next to it is part of another word, so "cinéma" isn't matched by "ma"), for JavaScript
+// with the u flag; `loose` has no edges, to find candidate sessions and summaries in MongoDB, whose driver drops the u
+// flag. Every match is checked against the memory's words before it's replaced.
 interface Phrase {
   strict: string;
   loose: string;
@@ -214,12 +248,12 @@ interface Phrase {
 const STARTS = /^[\p{L}\p{N}_]/u;
 const ENDS = /[\p{L}\p{N}_]$/u;
 function phrase(text: string): Phrase | null {
-  const words = normalize(text).split(" ").filter(Boolean);
-  if (!words.length) return null;
-  const body = words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s+");
-  const start = STARTS.test(words[0]!) ? "(?<![\\p{L}\\p{N}_])" : "";
-  const end = ENDS.test(words.at(-1)!) ? "(?![\\p{L}\\p{N}_])" : "";
-  return { strict: `${start}${body}${end}[.!]*`, loose: `${body}[.!]*` };
+  const parts = words(text).split(" ").filter(Boolean);
+  if (!parts.length) return null;
+  const body = parts.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s+");
+  const start = STARTS.test(parts[0]!) ? "(?<![\\p{L}\\p{N}_])" : "";
+  const end = ENDS.test(parts.at(-1)!) ? "(?![\\p{L}\\p{N}_])" : "";
+  return { strict: `${start}${body}${end}[.!]*`, loose: body };
 }
 
 function walk(value: unknown, fn: (text: string) => string): unknown {

@@ -111,10 +111,20 @@ months pass, and holds it to that.
 event each was made from and every summary naming either; in the person's other events that hold a memory's words
 (any field of the payload of every event in the sessions it names, `provenance.sessionID` and `alsoSeenIn`, and, since
 `alsoSeenIn` keeps only 20, in every session where an event of its project has the words in its main text) the words,
-matched by `textKey` and stopping at word edges in any script (`cinéma` keeps its `ma`), become `[REDACTED:forgotten]`
-and the rest of the event stays. A summary made from any of those events (a compaction's, the summarize stage's) is
-removed too, since it may say the words in its own. The dry run counts those events with the deleted ones, and those
-summaries; the audit records both.
+matched by `textKey`'s words (any case and spacing, whatever stops end them: "closed." finds "closed!") and stopping
+at word edges in any script (`cinéma` keeps its `ma`), become `[REDACTED:forgotten]` and the rest of the event stays.
+A summary made from any of those events (a compaction's, the summarize stage's) is removed too, since it may say the
+words in its own, and so is any of the person's summaries in the memory's project whose own text holds them: a
+compaction's text comes from the messages the client sends but its sources only from the events stored by then, so
+one made before the outbox delivered the repeating event doesn't name it. The dry run counts those events with the
+deleted ones, and those summaries; the audit records both.
+
+Its searches by text (the events' main text and the summaries, by project) are regular expressions with no index of
+their own: an event's runs on `by_user_recent`'s person prefix and a summary's over the collection, so each costs a scan
+of the person's events or every summary. A text index wouldn't serve (the words must match in order, at word edges, in
+every field), so none was added. When two memories forgotten together overlap without either holding the other's
+words ("the blue box" and "box on fridays"), the first replaced can take the shared words, and the second is then
+missed where they overlap; the longer goes first, so a memory that holds another's words is taken whole.
 
 **A forget removes only what a dry run listed** (task #42). The API, the app's dialog and both clients' tools reach it
 in two steps: the dry run (`forgetDryRun`) counts what would go and returns `confirm`, a one-use token (`fc_` and 32 hex

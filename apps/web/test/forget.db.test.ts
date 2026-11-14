@@ -12,6 +12,7 @@ process.env.MEMORY_AI_PROVIDER = "stub";
 const { extractEvents } = await import("../server/jobs/extract.ts");
 const { forget, forgetConfirmed, forgetDryRun, FORGOTTEN } = await import("../server/memory/forget.ts");
 const { compress } = await import("../server/memory/compress.ts");
+const { addMemory } = await import("../server/memory/store.ts");
 const { db, closeMongo } = await import("../server/db.ts");
 const { ensureIndexes } = await import("../server/indexes.ts");
 const { events, memories, summaries, audits, forgetConfirms } = await import("../server/collections.ts");
@@ -220,6 +221,42 @@ describe("forget", () => {
     const text = await textOf(repeat);
     expect(text).toBe(`Note: ${FORGOTTEN} Also ${FORGOTTEN}`);
     for (const word of ["deploy", "staging", "fridays", "blue box"]) expect(text).not.toContain(word);
+  });
+  it("removes a compaction summary made before the repeating event was captured, and counts it", async () => {
+    await say("s-a", WORDS);
+    // B compacts while its turn is still in the outbox: the summary holds the words but names none of B's events.
+    await compress(actor, scope, "s-b", [{ role: "user", text: `Hi. ${WORDS}` }]);
+    const early = await summaries().findOne({ sessionID: "s-b" });
+    expect(early?.sourceIds).toEqual([]);
+    expect(early?.summary).toMatch(/money in cents/i);
+    await compress(actor, scope, "s-c", [{ role: "user", text: "The API returns money in centsworth of rounding." }]);
+    await compress(actor, { ...scope, project: "acme/web" }, "s-d", [{ role: "user", text: WORDS }]);
+    const id = await memoryId();
+
+    expect(await forgetIt(id, true)).toMatchObject({ dryRun: true, memories: 1, summaries: 1, events: 1 });
+    expect(await summaries().countDocuments({})).toBe(3);
+
+    expect(await forgetIt(id)).toMatchObject({ dryRun: false, memories: 1, summaries: 1, events: 1 });
+    expect(await summaries().countDocuments({ sessionID: "s-b" })).toBe(0);
+    expect(await summaries().countDocuments({ sessionID: { $in: ["s-c", "s-d"] } })).toBe(2);
+  });
+
+  it("matches the words whatever stops end them, a memory's stray stop too", async () => {
+    const { memory } = await addMemory({
+      scope,
+      kind: "fact",
+      text: "The staging gate is closed. .",
+      status: "active",
+      trust: "explicit",
+      confidence: 0.9,
+      provenance: { sessionID: "s-a", messageID: null, eventId: null, source: "manual" },
+    });
+    const bang = await say("s-b", "Heads up: the staging gate is closed! Use prod.");
+    const same = await say("s-c", "The staging gate is closed. .");
+    const result = await forgetIt(memory._id.toHexString());
+    expect(result.events).toBe(2);
+    expect(await textOf(bang)).toBe(`Heads up: ${FORGOTTEN} Use prod.`);
+    expect(await textOf(same)).toBe(`${FORGOTTEN} .`);
   });
 });
 
