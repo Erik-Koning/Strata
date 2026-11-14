@@ -32,15 +32,16 @@ export function KeyMaker({ origin }: { origin: string }) {
             <code className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap font-mono text-[13px]">{state.key}</code>
             <CopyButton text={state.key} label="Copy key" />
           </div>
-          <p className="mt-4 mb-2 text-[14px] text-ink-2">
-            Or paste this into <span className="kbd">~/.claude/settings.json</span>, merged with what's there:
-          </p>
-          <div className="relative">
-            <pre className="ledger overflow-x-auto rounded-[10px] px-4 py-3">{settings}</pre>
-            <div className="absolute top-2 right-2">
+          {/* Copy sits in the caption's row, above the block, so it never covers the snippet's text at any width. */}
+          <div className="mt-4 mb-2 flex items-end justify-between gap-3">
+            <p className="min-w-0 text-[14px] text-ink-2">
+              Or paste this into <span className="kbd">~/.claude/settings.json</span>, merged with what's there:
+            </p>
+            <div className="shrink-0">
               <CopyButton text={settings} />
             </div>
           </div>
+          <pre className="ledger overflow-x-auto rounded-[10px] px-4 py-3">{settings}</pre>
         </div>
       ) : null}
     </div>
