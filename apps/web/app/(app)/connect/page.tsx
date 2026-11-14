@@ -64,25 +64,26 @@ export default async function ConnectPage() {
                   <CodeLine code={`/plugin marketplace add ${repo}`} />
                   <CodeLine code="/plugin install strata@strata" />
                 </div>
-                <p className="mt-3 text-[13.5px] text-ink-3">
-                  Or for one session:{" "}
-                  <span className="kbd break-all">
-                    claude --plugin-dir {isPath(repo) ? repo : "<your copy of it>"}/clients/claude-code
-                  </span>
-                </p>
+                {/* A CodeLine, not inline code: the path can outrun the column, and it scrolls rather than
+                    breaking mid-word (rubric 2). */}
+                <p className="mt-3 mb-2 text-[13.5px] text-ink-3">Or for one session:</p>
+                <CodeLine
+                  code={`claude --plugin-dir ${isPath(repo) ? repo : "<your copy of it>"}/clients/claude-code`}
+                />
               </>
             ) : (
               <p className="text-[14px] text-ink-2">
                 This app doesn't say where to get the plugin yet. Ask whoever runs it for the Strata repository, then in
                 Claude Code add it as a plugin marketplace and run{" "}
-                <span className="kbd">/plugin install strata@strata</span>.
+                <span className="kbd whitespace-nowrap">/plugin install strata@strata</span>.
               </p>
             )}
           </Step>
           <Step n={3} title="Point it at this app">
             <p className="mb-3 text-[14px] text-ink-2">
-              Set these two in <span className="kbd">~/.claude/settings.json</span> under{" "}
-              <span className="kbd">env</span>, or in your shell. Step 1 gives you the snippet with your key filled in.
+              Set these two in <span className="kbd whitespace-nowrap">~/.claude/settings.json</span> under{" "}
+              <span className="kbd whitespace-nowrap">env</span>, or in your shell. Step 1 gives you the snippet with
+              your key filled in.
             </p>
             <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-2">
               <CodeLine code={`MEMORY_API_URL=${origin}`} />
