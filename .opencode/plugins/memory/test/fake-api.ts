@@ -107,13 +107,17 @@ export async function startFakeApi(port = 0): Promise<FakeApi> {
           return send(res, 201, { memory: { _id: "6750a00000000000000000ff", kind: kind ?? "fact", text } });
         }
         case "POST /api/memory/forget": {
-          const { ids, dryRun } = body as { ids?: string[]; dryRun?: boolean };
+          // Two steps, as the API: a dry run gives a confirm; a real forget needs one, and the fake forgets 1 memory.
+          const { ids, dryRun, confirm } = body as { ids?: string[]; dryRun?: boolean; confirm?: string };
+          if (!dryRun && !confirm)
+            return send(res, 400, { error: { code: "invalid", message: "confirm: run a dry run first" } });
           return send(res, 200, {
             dryRun: Boolean(dryRun),
             ids: ids ?? [],
             memories: ids?.length ?? 1,
             summaries: 2,
             events: 3,
+            ...(dryRun ? { confirm: `fc_${"a".repeat(32)}` } : {}),
           });
         }
         default:

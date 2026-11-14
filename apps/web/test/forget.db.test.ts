@@ -10,11 +10,11 @@ process.env.MONGODB_URI = base.replace(/\/([^/?]*)(\?|$)/, `/${name}$2`);
 process.env.MEMORY_AI_PROVIDER = "stub";
 
 const { extractEvents } = await import("../server/jobs/extract.ts");
-const { forget, FORGOTTEN } = await import("../server/memory/forget.ts");
+const { forget, forgetConfirmed, forgetDryRun, FORGOTTEN } = await import("../server/memory/forget.ts");
 const { compress } = await import("../server/memory/compress.ts");
 const { db, closeMongo } = await import("../server/db.ts");
 const { ensureIndexes } = await import("../server/indexes.ts");
-const { events, memories, summaries, audits } = await import("../server/collections.ts");
+const { events, memories, summaries, audits, forgetConfirms } = await import("../server/collections.ts");
 
 const scope = { org: "default", project: "acme/api", user: "lin" };
 const WORDS = "Remember that the API returns money in cents.";
@@ -58,6 +58,7 @@ beforeEach(async () => {
     memories().deleteMany({}),
     summaries().deleteMany({}),
     audits().deleteMany({}),
+    forgetConfirms().deleteMany({}),
   ]);
 });
 afterAll(async () => {
@@ -219,5 +220,75 @@ describe("forget", () => {
     const text = await textOf(repeat);
     expect(text).toBe(`Note: ${FORGOTTEN} Also ${FORGOTTEN}`);
     for (const word of ["deploy", "staging", "fridays", "blue box"]) expect(text).not.toContain(word);
+  });
+});
+
+// Task #42: a forget removes only what a dry run listed first. The dry run's confirm is bound to the person and those
+// ids, works once, and lapses; whatever is wrong with it, nothing is removed.
+describe("forget in two steps", () => {
+  const lin = { org: "default", user: "lin" };
+  const refused = { status: 409, code: "confirm_expired" };
+
+  it("forgets with the dry run's confirm, once, and stores only the confirm's hash", async () => {
+    await say("s-a", WORDS);
+    const id = await memoryId();
+    const dry = await forgetDryRun({ actor, owner: lin, ids: [id] });
+    expect(dry).toMatchObject({ dryRun: true, ids: [id], memories: 1 });
+    expect(dry.confirm).toMatch(/^fc_[a-f0-9]{32}$/);
+    expect(new Date(dry.confirmExpiresAt ?? 0).getTime()).toBeGreaterThan(Date.now());
+    expect(await memories().countDocuments()).toBe(1);
+    expect(await forgetConfirms().countDocuments({ _id: dry.confirm ?? "" })).toBe(0);
+
+    const done = await forgetConfirmed({ actor, owner: lin, confirm: dry.confirm ?? "" });
+    expect(done).toMatchObject({ dryRun: false, ids: [id], memories: 1 });
+    expect(await memories().countDocuments()).toBe(0);
+    expect(await audits().findOne({ action: "memory.forget" })).toMatchObject({ detail: { by: "ids" } });
+    await expect(forgetConfirmed({ actor, owner: lin, confirm: dry.confirm ?? "" })).rejects.toMatchObject(refused);
+  });
+
+  it("forgets only what a query's dry run listed, not a memory that matched it since", async () => {
+    await say("s-a", WORDS);
+    const dry = await forgetDryRun({ actor, owner: lin, query: "cents" });
+    expect(dry.memories).toBe(1);
+    await say("s-b", "Remember that invoices are rounded to whole cents.");
+    expect(await memories().countDocuments({ $text: { $search: "cents" } })).toBe(2);
+
+    const done = await forgetConfirmed({ actor, owner: lin, confirm: dry.confirm ?? "" });
+    expect(done.ids).toEqual(dry.ids);
+    expect((await memories().find().toArray()).map((m) => m.text)).toEqual(["Invoices are rounded to whole cents."]);
+    expect(await audits().findOne({ action: "memory.forget" })).toMatchObject({ detail: { by: "query" } });
+  });
+
+  it("refuses a lapsed confirm, another person's, a made-up one and other ids, and removes nothing", async () => {
+    await say("s-a", WORDS);
+    await say("s-x", "Remember that the build uses pnpm.");
+    const id = await memoryId();
+    const other = (await memories().findOne({ text: "The build uses pnpm." }))?._id.toHexString() ?? "";
+
+    const lapsed = await forgetDryRun({ actor, owner: lin, ids: [id] });
+    await forgetConfirms().updateMany({}, { $set: { expiresAt: new Date(Date.now() - 1000) } });
+    await expect(forgetConfirmed({ actor, owner: lin, confirm: lapsed.confirm ?? "" })).rejects.toMatchObject(refused);
+
+    const theirs = await forgetDryRun({ actor, owner: lin, ids: [id] });
+    await expect(
+      forgetConfirmed({ actor, owner: { org: "default", user: "grace" }, confirm: theirs.confirm ?? "" }),
+    ).rejects.toMatchObject(refused);
+    await expect(forgetConfirmed({ actor, owner: lin, confirm: `fc_${"0".repeat(32)}` })).rejects.toMatchObject(
+      refused,
+    );
+
+    const narrow = await forgetDryRun({ actor, owner: lin, ids: [id] });
+    await expect(
+      forgetConfirmed({ actor, owner: lin, confirm: narrow.confirm ?? "", ids: [id, other] }),
+    ).rejects.toMatchObject({ status: 409, code: "confirm_mismatch" });
+
+    expect(await memories().countDocuments()).toBe(2);
+    expect(await audits().countDocuments({ action: "memory.forget" })).toBe(0);
+  });
+
+  it("gives no confirm when the dry run finds nothing", async () => {
+    const dry = await forgetDryRun({ actor, owner: lin, query: "nothing like this" });
+    expect(dry).toMatchObject({ memories: 0, confirm: null });
+    expect(await forgetConfirms().countDocuments()).toBe(0);
   });
 });

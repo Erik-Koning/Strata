@@ -3,10 +3,24 @@
 // event elsewhere that repeated it keeps everything but the words, which become a fixed marker, and a summary made from
 // it (a compaction's, the summarize stage's) is removed, since it may hold the words in its own. A dry run counts what
 // would go or change and touches nothing, so a person sees it before they confirm. What went is in the audit log.
-import type { ForgetResponse, Scope } from "@strata/contracts";
+//
+// The API and the app reach it in two steps only (task #42): `forgetDryRun` counts and hands back a one-use token bound
+// to the person and the ids it listed; `forgetConfirmed` takes that token and forgets those ids and no others. So a
+// forget removes nothing a dry run didn't list first, whoever calls it.
+import { createHash, randomBytes } from "node:crypto";
+import { FORGET_CONFIRM_MINUTES, type ForgetResponse, type Scope } from "@strata/contracts";
 import { type AnyBulkWriteOperation, ObjectId } from "mongodb";
 import { audit } from "../audit.ts";
-import { type AuditDoc, type EventDoc, events, type MemoryDoc, memories, summaries } from "../collections.ts";
+import {
+  type AuditDoc,
+  type EventDoc,
+  events,
+  forgetConfirms,
+  type MemoryDoc,
+  memories,
+  summaries,
+} from "../collections.ts";
+import { ApiError } from "../http.ts";
 import { normalize } from "./extract.ts";
 import { textKey } from "./store.ts";
 
@@ -19,6 +33,8 @@ export interface ForgetInput {
   ids?: string[];
   query?: string;
   dryRun: boolean;
+  // What the dry run went by, for the audit, when a confirmed forget goes by the ids it listed.
+  by?: "ids" | "query";
 }
 
 type Target = Pick<MemoryDoc, "_id" | "scope" | "text" | "textKey" | "provenance" | "alsoSeenIn">;
@@ -73,7 +89,7 @@ export async function forget(input: ForgetInput): Promise<ForgetResponse> {
     targetIds: ids,
     scope: input.owner,
     detail: {
-      by: input.ids?.length ? "ids" : "query",
+      by: input.by ?? (input.ids?.length ? "ids" : "query"),
       summaries: result.summaries,
       events: result.events,
       eventsDeleted: e.deletedCount,
@@ -82,6 +98,64 @@ export async function forget(input: ForgetInput): Promise<ForgetResponse> {
   });
   return result;
 }
+
+const hashOf = (confirm: string) => createHash("sha256").update(confirm).digest("hex");
+
+// Step one: what would go, and the token that forgets exactly that. Nothing found, no token.
+export async function forgetDryRun(input: Omit<ForgetInput, "dryRun" | "by">): Promise<ForgetResponse> {
+  const result = await forget({ ...input, dryRun: true });
+  if (!result.ids.length) return { ...result, confirm: null, confirmExpiresAt: null };
+  const confirm = `fc_${randomBytes(16).toString("hex")}`;
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + FORGET_CONFIRM_MINUTES * 60_000);
+  await forgetConfirms().insertOne({
+    _id: hashOf(confirm),
+    org: input.owner.org,
+    user: input.owner.user,
+    ids: result.ids,
+    by: input.ids?.length ? "ids" : "query",
+    createdAt: now,
+    expiresAt,
+  });
+  return { ...result, confirm, confirmExpiresAt: expiresAt.toISOString() };
+}
+
+export interface ConfirmedInput {
+  actor: AuditDoc["actor"];
+  owner: Pick<Scope, "org" | "user">;
+  confirm: string;
+  // When given, the ids the caller means: they must be the ones the dry run listed, or nothing goes.
+  ids?: string[];
+}
+
+// Step two: the token's ids, for its own person, once, before it lapses. A token that's unknown, used, lapsed or
+// another person's is refused the same way, and removes nothing.
+export async function forgetConfirmed(input: ConfirmedInput): Promise<ForgetResponse> {
+  const pending = await forgetConfirms().findOneAndDelete({
+    _id: hashOf(input.confirm),
+    org: input.owner.org,
+    user: input.owner.user,
+    expiresAt: { $gt: new Date() },
+  });
+  if (!pending)
+    throw new ApiError(
+      409,
+      "confirm_expired",
+      `That confirm isn't valid: it lapses ${FORGET_CONFIRM_MINUTES} minutes after its dry run and works once. Run the dry run again, show what it lists, then forget with its confirm.`,
+    );
+  if (input.ids?.length && !sameSet(input.ids, pending.ids))
+    throw new ApiError(
+      409,
+      "confirm_mismatch",
+      "Those ids aren't the ones the dry run listed, so nothing was forgotten. Run the dry run again for these ids.",
+    );
+  return forget({ actor: input.actor, owner: input.owner, ids: pending.ids, dryRun: false, by: pending.by });
+}
+
+const sameSet = (a: string[], b: string[]) => {
+  const set = new Set(b);
+  return new Set(a).size === set.size && a.every((id) => set.has(id));
+};
 
 // The person's events, other than the ones being deleted, that hold a forgotten memory's words, each with the words
 // replaced, and their ids (a summary made from one goes too). Looked for in every field of the payload (a tool's arguments, a transcript's messages too) of every event in

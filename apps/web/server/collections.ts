@@ -128,6 +128,18 @@ export interface JobLockDoc {
   until: Date;
 }
 
+// A forget's dry run, waiting for the person to confirm it: the ids it listed, for that person only, until it lapses
+// (a TTL index on expiresAt clears what nobody confirmed). Only the token's SHA-256 is kept; the real forget deletes it.
+export interface ForgetConfirmDoc {
+  _id: string;
+  org: string;
+  user: string;
+  ids: string[];
+  by: "ids" | "query";
+  createdAt: Date;
+  expiresAt: Date;
+}
+
 export const events = (): Collection<EventDoc> => db().collection<EventDoc>("memory_events");
 export const memories = (): Collection<MemoryDoc> => db().collection<MemoryDoc>("memories");
 export const summaries = (): Collection<SummaryDoc> => db().collection<SummaryDoc>("memory_summaries");
@@ -135,5 +147,7 @@ export const audits = (): Collection<AuditDoc> => db().collection<AuditDoc>("mem
 export const jobRuns = (): Collection<JobRunDoc> => db().collection<JobRunDoc>("job_runs");
 export const jobLocks = (): Collection<JobLockDoc> => db().collection<JobLockDoc>("job_locks");
 export const apiKeys = (): Collection<ApiKeyDoc> => db().collection<ApiKeyDoc>("api_keys");
+
+export const forgetConfirms = (): Collection<ForgetConfirmDoc> => db().collection<ForgetConfirmDoc>("forget_confirms");
 
 export const VECTOR_INDEX = "memories_embedding";
