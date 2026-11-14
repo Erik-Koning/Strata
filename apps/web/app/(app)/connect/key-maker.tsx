@@ -35,15 +35,19 @@ export function KeyMaker({ origin }: { origin: string }) {
             </ScrollRegion>
             <CopyButton text={state.key} label="Copy key" />
           </div>
-          <p className="mt-4 mb-2 text-[14px] text-ink-2">
-            Or paste this into <span className="kbd">~/.claude/settings.json</span>, merged with what's there:
-          </p>
-          <div className="relative">
-            <pre className="ledger overflow-x-auto rounded-[10px] px-4 py-3">{settings}</pre>
-            <div className="absolute top-2 right-2">
+          {/* Copy sits in the caption's row, above the block, so it never covers the snippet's text at any width.
+              The row wraps: where the caption can't have 18rem beside the button, the button drops below it,
+              and the path never breaks mid-word. */}
+          <div className="mt-4 mb-2 flex flex-wrap items-end justify-between gap-x-3 gap-y-2">
+            <p className="min-w-0 flex-[1_1_18rem] text-[14px] text-ink-2">
+              Or paste this into <span className="kbd whitespace-nowrap">~/.claude/settings.json</span>, merged with
+              what's there:
+            </p>
+            <div className="ml-auto shrink-0">
               <CopyButton text={settings} />
             </div>
           </div>
+          <pre className="ledger overflow-x-auto rounded-[10px] px-4 py-3">{settings}</pre>
         </div>
       ) : null}
     </div>
