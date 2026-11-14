@@ -1,7 +1,7 @@
 // How a spec does what a person does on Strata: sign up, sign in, add a memory, make a key, and talk to the memory
 // API as a client would. Everything is found by role, label and visible text, as a person finds it. Records are made
 // through the app, never written to the database.
-import { type APIRequestContext, type APIResponse, expect, type Page } from "@playwright/test";
+import { type APIRequestContext, type APIResponse, expect, type Locator, type Page } from "@playwright/test";
 import type { SeedUser } from "./users.ts";
 
 export async function signUp(page: Page, user: SeedUser): Promise<void> {
@@ -21,8 +21,36 @@ export async function signIn(page: Page, user: SeedUser): Promise<void> {
   await expect(page.getByRole("heading", { level: 1 })).toContainText("memory");
 }
 
+// Watches a page for the navigations it makes on its own. The team's app is a Next dev server, and after a MongoDB
+// reset its Turbopack HMR can wedge into reloading every page it serves each second ("HMR hash mismatch";
+// .a6g/lessons.md). A page in that state never settles, so every wait on it runs out; this names the cause instead.
+export function watchReloads(page: Page): { explain: (error: unknown) => Error } {
+  const loads = new Map<string, number>();
+  page.on("framenavigated", (frame) => {
+    if (frame !== page.mainFrame()) return;
+    loads.set(frame.url(), (loads.get(frame.url()) ?? 0) + 1);
+  });
+  return {
+    explain(error: unknown): Error {
+      const [url, times] = [...loads.entries()].sort((a, b) => b[1] - a[1])[0] ?? ["", 0];
+      // A page a spec visits loads once, and once more after a form's redirect; a handful more is the loop.
+      if (times < 5) return error instanceof Error ? error : new Error(String(error));
+      return new Error(
+        `${new URL(url).pathname} loaded ${times} times on its own: the app's dev server is wedged in its HMR reload loop ` +
+          `(.a6g/lessons.md). Only a restart of the team's app clears it (a6g env restart, the planner's); nothing in the ` +
+          `harness or the product is at fault.\n\nFirst: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    },
+  };
+}
+
+// What a form's alert says, when it shows one: the app's own account of why it refused, for a failure's message.
+const said = async (alert: Locator): Promise<string | null> =>
+  (await alert.isVisible()) ? ((await alert.textContent()) ?? "").trim() : null;
+
 // Signed in as the user, whether or not an earlier run with the same namespace made the account already.
 export async function ensureAccount(page: Page, user: SeedUser): Promise<void> {
+  const reloads = watchReloads(page);
   await page.goto("/sign-up");
   await page.getByLabel("Your name").fill(user.name);
   await page.getByLabel("Email").fill(user.email);
@@ -30,11 +58,21 @@ export async function ensureAccount(page: Page, user: SeedUser): Promise<void> {
   await page.getByRole("button", { name: "Create account" }).click();
   // The form's own alert (Next's route announcer is an alert too), or the Connect page the new account lands on.
   const alert = page.locator("form").getByRole("alert");
-  await expect(alert.or(page.getByRole("heading", { name: "Connect Claude Code" }))).toBeVisible();
-  if (await alert.isVisible()) {
-    await expect(alert).toContainText("already an account");
-    await signIn(page, user);
+  const landed = page.getByRole("heading", { name: "Connect Claude Code" });
+  try {
+    await expect(alert.or(landed)).toBeVisible();
+  } catch (error) {
+    throw reloads.explain(error);
   }
+  const refused = await said(alert);
+  if (refused === null) {
+    await expect(page).toHaveURL(/\/connect$/);
+    return;
+  }
+  // Any other answer is the app refusing the sign-up for a reason of its own ("Couldn't create the account just now"
+  // is what it says when its database doesn't answer: check a6g env status), and the state can't be made.
+  if (!/already an account/.test(refused)) throw new Error(`sign-up as ${user.state} was refused: "${refused}"`);
+  await signIn(page, user);
 }
 
 export interface NewMemory {
@@ -52,7 +90,11 @@ export async function addMemory(page: Page, memory: NewMemory): Promise<void> {
   await form.getByLabel("Kind").selectOption(memory.kind);
   await form.getByLabel("Project").fill(memory.project);
   await form.getByRole("button", { name: "Save memory" }).click();
-  await expect(memoryRow(page, memory.text)).toBeVisible();
+  const row = memoryRow(page, memory.text);
+  await expect(row.or(form.getByRole("alert"))).toBeVisible();
+  const refused = await said(form.getByRole("alert"));
+  if (refused !== null) throw new Error(`the memory ${JSON.stringify(memory.text)} wasn't saved: "${refused}"`);
+  await expect(row).toBeVisible();
 }
 
 // The row on /memories that shows a memory, by its text.
