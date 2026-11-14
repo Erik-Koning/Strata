@@ -2,7 +2,9 @@
 import { MEMORY_KINDS, MEMORY_STATUSES, type MemoryKind, type MemoryStatus } from "@strata/contracts";
 import { ObjectId } from "mongodb";
 import { DEFAULT_ORG } from "./api-auth.ts";
+import { audit, userActor } from "./audit.ts";
 import { type AuditDoc, apiKeys, audits, events, type MemoryDoc, memories } from "./collections.ts";
+import { compareAgain } from "./memory/store.ts";
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -135,11 +137,53 @@ export async function auditTrail(userId: string, limit = 100): Promise<AuditDoc[
     .toArray();
 }
 
-export async function setStatus(userId: string, id: string, status: "active" | "archived"): Promise<boolean> {
+// The statuses a person may move a memory to, each from the statuses it may start at.
+const STATUS_FROM: Record<"active" | "archived", MemoryStatus[]> = {
+  active: ["candidate", "archived", "active"],
+  archived: ["active", "archived"],
+};
+
+// Keep (a candidate made active, an archived one restored, or an active one's expiry started over) and a person's
+// Archive, each written to the audit with the status it had and the one it has now.
+export async function setStatus(
+  userId: string,
+  id: string,
+  status: "active" | "archived",
+  actor: AuditDoc["actor"] = userActor(userId),
+): Promise<boolean> {
   if (!ObjectId.isValid(id)) return false;
-  const result = await memories().updateOne(
-    { _id: new ObjectId(id), "scope.org": DEFAULT_ORG, "scope.user": userId },
-    { $set: { status, ...(status === "active" ? { trust: "explicit" } : {}), updatedAt: new Date() } },
+  if (!Object.hasOwn(STATUS_FROM, status)) return false;
+  const from = STATUS_FROM[status];
+  const before = await memories().findOneAndUpdate(
+    // Only the moves the page offers: a superseded memory stays superseded, and a candidate is kept, never archived.
+    { _id: new ObjectId(id), "scope.org": DEFAULT_ORG, "scope.user": userId, status: { $in: from } },
+    // Kept (or restored): dedupe compares it again (dedupedModel cleared), now as an active memory.
+    {
+      $set: {
+        status,
+        ...(status === "active" ? { trust: "explicit", dedupedModel: null } : {}),
+        updatedAt: new Date(),
+      },
+    },
+    { projection: { _id: 1, scope: 1, status: 1, kind: 1, trust: 1 } },
   );
-  return result.modifiedCount === 1;
+  if (!before) return false;
+  // Archive on a memory that's already archived changes nothing worth recording. Keep on an active memory does:
+  // it restarts the memory's expiry, so it stays audited.
+  if (before.status === "archived" && status === "archived") return true;
+  await audit({
+    actor,
+    action: status === "active" ? "memory.promote" : "memory.archive",
+    targetIds: [before._id.toHexString()],
+    scope: before.scope,
+    detail: {
+      from: before.status,
+      to: status,
+      kind: before.kind,
+      ...(status === "active" ? { trustWas: before.trust } : { reason: "manual" }),
+    },
+  });
+  // And the newer candidates near it, which it may now supersede.
+  if (status === "active") await compareAgain(before);
+  return true;
 }

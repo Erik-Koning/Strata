@@ -100,7 +100,16 @@ describe("verdict", () => {
     expect(v.lines.at(-1)).toMatch(/FAIL: turn 1 wrote 18000 .* bytes sent in turn 1 changed by turn 2/);
   });
 
-  it("is inconclusive only when turn 1 wrote nothing and turn 2 read nothing", () => {
+  it("fails when turn 1 was a full cache hit and turn 2 read nothing", () => {
+    // Run again within the cache's lifetime: turn 1 reads everything and writes nothing.
+    const v = verdict([turn(0, 18_000), turn(18_120, 0), turn(130, 18_120)]);
+    expect(v.outcome).toBe("fail");
+    expect(v.lines.at(-1)).toMatch(
+      /FAIL: turn 1 read 18000 tokens from the cache and turn 2 read none: bytes sent in turn 1/,
+    );
+  });
+
+  it("is inconclusive only when turn 1 neither wrote nor read and turn 2 read nothing", () => {
     const v = verdict([turn(0, 0), turn(0, 0), turn(0, 0)]);
     expect(v.outcome).toBe("inconclusive");
     expect(v.lines.at(-1)).toMatch(/^INCONCLUSIVE: turns 1 and 2 neither wrote nor read/);

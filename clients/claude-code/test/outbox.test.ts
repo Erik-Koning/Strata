@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { enqueue, flush, OUTBOX, pending } from "../src/outbox.ts";
@@ -118,5 +118,45 @@ describe("the outbox", () => {
     const old = new Date(Date.now() - 120_000);
     utimesSync(join(home, "flush.lock"), old, old);
     expect(await flush(store, apiFor(config), { home })).toMatchObject({ sent: 1, left: 0 });
+  });
+
+  // A listed entry that can't be read (here a folder named like one) used to make the flush pick it again forever,
+  // never awaiting: the process hung. It's passed over for that flush, left in place, and the rest are delivered.
+  it("passes over an entry it can't read, delivers the rest and returns", async () => {
+    api = await startFakeApi();
+    const home = tempHome();
+    const { store, config } = setup(api.url, home);
+    mkdirSync(join(store.dir, "ob%3a00000000000000000000000000"));
+    for (let i = 0; i < 3; i++) enqueue(store, event(i));
+    for (const batch of [1, 100]) {
+      const result = await flush(store, apiFor(config), { home, batch, force: true });
+      expect(result).toMatchObject({ sent: batch === 1 ? 3 : 0, dead: 0, unreadable: 1, left: 1 });
+      expect(result.error).toBeUndefined();
+    }
+    expect(api.deliveries.size).toBe(3);
+    expect(store.keys(OUTBOX)).toEqual(["ob:00000000000000000000000000"]);
+    expect(store.keys("dead:")).toHaveLength(0);
+  });
+
+  it("returns when every listed entry is unreadable", async () => {
+    api = await startFakeApi();
+    const home = tempHome();
+    const { store, config } = setup(api.url, home);
+    mkdirSync(join(store.dir, "ob%3a00000000000000000000000000"));
+    mkdirSync(join(store.dir, "ob%3a00000000000000000000000001"));
+    expect(await flush(store, apiFor(config), { home, batch: 1 })).toMatchObject({ sent: 0, unreadable: 2, left: 2 });
+    expect(api.requests).toHaveLength(0);
+  });
+
+  it("sets aside an entry that isn't JSON, and delivers the rest", async () => {
+    api = await startFakeApi();
+    const home = tempHome();
+    const { store, config } = setup(api.url, home);
+    store.set(`${OUTBOX}00000000000000000000000000`, "{not json");
+    enqueue(store, event(1));
+    const result = await flush(store, apiFor(config), { home, batch: 1 });
+    expect(result).toMatchObject({ sent: 1, dead: 1, left: 0 });
+    expect(result.unreadable).toBeUndefined();
+    expect(store.get("dead:00000000000000000000000000")).toBe("{not json");
   });
 });

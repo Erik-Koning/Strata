@@ -69,7 +69,7 @@ describe("loading", () => {
 });
 
 describe("a session through the skeleton", () => {
-  it("lets every hook run without changing what OpenCode sends, and stays off the network", async () => {
+  it("lets every hook run without changing what OpenCode sends or logging an error", async () => {
     const host = await startHost(mod, { server: mod.makeServer(envFor(fake.url)) });
     const first = await host.prompt("ses_1", "Use tabs in this repo.");
     expect(first.parts).toHaveLength(1);

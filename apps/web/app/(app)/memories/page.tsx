@@ -105,7 +105,7 @@ export default async function MemoriesPage({ searchParams }: PageProps<"/memorie
           </select>
         </label>
         {status !== "all" ? <input type="hidden" name="status" value={status} /> : null}
-        <button type="submit" className="btn min-h-[42px]">
+        <button type="submit" className="btn btn-field">
           Apply
         </button>
       </form>
@@ -116,7 +116,7 @@ export default async function MemoriesPage({ searchParams }: PageProps<"/memorie
             key={s.value}
             href={href({ status: s.value, page: 1 })}
             aria-current={status === s.value ? "page" : undefined}
-            className={`chip min-h-9 px-3 text-[13px] ${status === s.value ? "bg-ink text-bg" : "hover:bg-sunk"}`}
+            className={`chip chip-link ${status === s.value ? "bg-ink text-bg" : "hover:bg-sunk"}`}
           >
             {s.label}
           </Link>

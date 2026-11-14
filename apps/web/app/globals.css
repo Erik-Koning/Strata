@@ -102,6 +102,11 @@ h3 {
   outline-offset: 2px;
   border-radius: 6px;
 }
+/* A block that scrolls (components/scroll-region.tsx) takes focus; its ring goes inside its edge so the card around it
+   can't clip it. Unlayered, like the rule above, or the rule above wins. */
+.scroll-region:focus-visible {
+  outline-offset: -2px;
+}
 
 @layer components {
   .eyebrow {
@@ -141,7 +146,8 @@ h3 {
   .btn:active {
     transform: translateY(1px);
   }
-  .btn:disabled {
+  .btn:disabled,
+  .btn[aria-disabled="true"] {
     opacity: 0.55;
     cursor: not-allowed;
   }
@@ -194,6 +200,20 @@ h3 {
     min-height: 96px;
     resize: vertical;
   }
+  /* A button that sits beside an input, the same height as it. */
+  .btn-field {
+    min-height: 42px;
+  }
+  /* A 44 px hit area around a bare checkbox, without moving it: the label takes the taps, the box stays 16 px. */
+  .check-hit {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    margin: -14px;
+    cursor: pointer;
+  }
   .label {
     display: block;
     margin-bottom: 6px;
@@ -213,6 +233,12 @@ h3 {
     font-size: 12px;
     font-weight: 500;
     white-space: nowrap;
+  }
+  /* A chip you tap: a filter or a tab. */
+  .chip-link {
+    min-height: 36px;
+    padding: 0 12px;
+    font-size: 13px;
   }
   .chip-mono {
     font-family: var(--font-mono);
@@ -264,6 +290,19 @@ h3 {
     border-radius: 6px;
     background: var(--surface-2);
     border: 1px solid var(--line);
+  }
+  /* Phone and narrow tablet, where the sidebar is a top bar: every control is a 44 px touch target (rubric 4). */
+  @media (width < 48rem) {
+    .btn,
+    .btn-field,
+    .chip-link,
+    .input {
+      min-height: 44px;
+    }
+    .btn-sm {
+      min-height: 44px;
+      min-width: 44px;
+    }
   }
 }
 

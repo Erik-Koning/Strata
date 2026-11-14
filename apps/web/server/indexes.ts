@@ -3,7 +3,7 @@
 // runs it), which becomes queryable a little after it's created: `wait` polls until it is.
 
 import { provider } from "./ai/provider.ts";
-import { apiKeys, audits, events, jobRuns, memories, summaries, VECTOR_INDEX } from "./collections.ts";
+import { apiKeys, audits, events, forgetConfirms, jobRuns, memories, summaries, VECTOR_INDEX } from "./collections.ts";
 import { db } from "./db.ts";
 
 const EVENT_TTL_SECONDS = 30 * 24 * 60 * 60;
@@ -23,6 +23,7 @@ export async function ensureIndexes({
     "api_keys",
     "job_runs",
     "job_locks",
+    "forget_confirms",
   ])
     if (!existing.has(name))
       await db()
@@ -36,6 +37,8 @@ export async function ensureIndexes({
     events().createIndex({ "scope.user": 1, receivedAt: -1 }, { name: "by_user_recent" }),
     // The extract stage's cursor: events not read yet, oldest first.
     events().createIndex({ processedAt: 1, receivedAt: 1 }, { name: "unprocessed" }),
+    // The summarize stage's: events no summary covers yet.
+    events().createIndex({ summarizedAt: 1, kind: 1, receivedAt: 1 }, { name: "unsummarized" }),
     memories().createIndex(
       { "scope.org": 1, "scope.user": 1, "scope.project": 1, status: 1, _id: 1 },
       { name: "by_scope" },
@@ -46,6 +49,9 @@ export async function ensureIndexes({
       { name: "by_text_key" },
     ),
     memories().createIndex({ "provenance.eventId": 1 }, { name: "by_event", sparse: true }),
+    // Score's evidence: the memories dedupe superseded with each one. Policy's: what's past its expiry.
+    memories().createIndex({ supersedes: 1 }, { name: "by_supersedes", sparse: true }),
+    memories().createIndex({ status: 1, expiresAt: 1 }, { name: "by_expiry" }),
     summaries().createIndex({ sessionID: 1 }, { name: "by_session" }),
     summaries().createIndex({ sourceIds: 1 }, { name: "by_source" }),
     audits().createIndex({ ts: -1 }, { name: "recent" }),
@@ -53,6 +59,8 @@ export async function ensureIndexes({
     jobRuns().createIndex({ startedAt: 1 }, { expireAfterSeconds: RUN_TTL_SECONDS, name: "started_ttl" }),
     apiKeys().createIndex({ hash: 1 }, { unique: true, name: "hash_unique" }),
     apiKeys().createIndex({ userId: 1, createdAt: -1 }, { name: "by_user" }),
+    // A dry run nobody confirmed goes once it lapses (the forget checks expiresAt itself; this only clears them).
+    forgetConfirms().createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0, name: "expires_ttl" }),
   ]);
   return { vector: await ensureVectorIndex(wait, timeoutMs) };
 }

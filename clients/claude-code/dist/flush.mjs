@@ -164,15 +164,21 @@ async function flush(store, api, options = { home: "" }) {
   if (!release) return { sent: 0, dead: 0, left: pending(store), skipped: "locked" };
   let sent = 0;
   let dead = 0;
+  const unreadable = /* @__PURE__ */ new Set();
+  const done = (result) => unreadable.size ? { ...result, unreadable: unreadable.size } : result;
   try {
     for (; ; ) {
-      const keys = store.keys(OUTBOX).slice(0, options.batch ?? BATCH);
+      const keys = store.keys(OUTBOX).filter((key) => !unreadable.has(key)).slice(0, options.batch ?? BATCH);
       if (!keys.length) break;
+      const before = { dead, unreadable: unreadable.size };
       const events = [];
       for (const key of keys) {
         const raw = store.get(key);
         try {
-          if (raw === null) continue;
+          if (raw === null) {
+            unreadable.add(key);
+            continue;
+          }
           events.push({ key, event: JSON.parse(raw) });
         } catch {
           if (raw !== null) store.set(`${DEAD}${key.slice(OUTBOX.length)}`, raw);
@@ -180,7 +186,10 @@ async function flush(store, api, options = { home: "" }) {
           dead++;
         }
       }
-      if (!events.length) continue;
+      if (!events.length) {
+        if (dead === before.dead && unreadable.size === before.unreadable) break;
+        continue;
+      }
       try {
         await api.events(
           events.map((e) => e.event),
@@ -206,12 +215,12 @@ async function flush(store, api, options = { home: "" }) {
       touch(options.home || store.dir);
     }
     store.delete(BACKOFF);
-    return { sent, dead, left: pending(store) };
+    return done({ sent, dead, left: pending(store) });
   } catch (error) {
     const failures = backoff.failures + 1;
     const wait = Math.min(1e3 * 2 ** (failures - 1), MAX_BACKOFF_MS);
     store.set(BACKOFF, JSON.stringify({ failures, nextAt: now + wait }));
-    return { sent, dead, left: pending(store), error: error instanceof Error ? error.message : String(error) };
+    return done({ sent, dead, left: pending(store), error: error instanceof Error ? error.message : String(error) });
   } finally {
     release();
   }
@@ -256,7 +265,13 @@ function openStore(home) {
 async function main() {
   const config = loadConfig();
   if (!config) return;
-  await flush(openStore(config.home), makeApi(config), { home: config.home, force: process.argv.includes("--force") });
+  const result = await flush(openStore(config.home), makeApi(config), {
+    home: config.home,
+    force: process.argv.includes("--force")
+  });
+  if (result.unreadable)
+    process.stderr.write(`strata: passed over ${result.unreadable} outbox entr(ies) that can't be read
+`);
 }
 main().catch(() => void 0).finally(() => {
   process.exitCode = 0;

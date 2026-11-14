@@ -8,7 +8,13 @@ import { openStore } from "./store.ts";
 async function main(): Promise<void> {
   const config = loadConfig();
   if (!config) return;
-  await flush(openStore(config.home), makeApi(config), { home: config.home, force: process.argv.includes("--force") });
+  const result = await flush(openStore(config.home), makeApi(config), {
+    home: config.home,
+    force: process.argv.includes("--force"),
+  });
+  // Seen only when it's run by hand: the hooks start it with no output.
+  if (result.unreadable)
+    process.stderr.write(`strata: passed over ${result.unreadable} outbox entr(ies) that can't be read\n`);
 }
 
 main()
