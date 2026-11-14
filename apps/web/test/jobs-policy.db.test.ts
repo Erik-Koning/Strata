@@ -1,13 +1,11 @@
-// The policy stage against MongoDB, on a database of its own on MONGODB_URI's server, dropped afterwards: expiry by
+// The policy stage against MongoDB, on the run's database (test/run-database.ts), emptied before and after: expiry by
 // kind and trust, archiving what's past it and what was superseded a month ago, nothing deleted, running twice changes
 // nothing. And the brief's rule, through the whole pipeline run again and again as time passes: nothing but what the
 // user said in their own turn ever becomes active without a person's action (Keep, memory_save, "Add a memory").
-import { randomBytes } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { emptyDatabase, runDatabaseUri } from "./run-database.ts";
 
-const name = `am_policy_${process.env.A6G_NAMESPACE?.replace(/[^a-z0-9]/gi, "_") ?? randomBytes(4).toString("hex")}`;
-const base = process.env.MONGODB_URI ?? "mongodb://localhost:9317/?directConnection=true";
-process.env.MONGODB_URI = base.replace(/\/([^/?]*)(\?|$)/, `/${name}$2`);
+process.env.MONGODB_URI = runDatabaseUri();
 process.env.MEMORY_AI_PROVIDER = "stub";
 
 const { policyStage, SUPERSEDED_GRACE_DAYS } = await import("../server/jobs/policy.ts");
@@ -47,13 +45,14 @@ const age = (id: InstanceType<typeof ObjectId>, days: number) =>
   );
 
 beforeAll(async () => {
+  await emptyDatabase(db());
   await ensureIndexes({ wait: false });
 });
 beforeEach(async () => {
   await Promise.all([memories().deleteMany({}), audits().deleteMany({}), events().deleteMany({})]);
 });
 afterAll(async () => {
-  await db().dropDatabase();
+  await emptyDatabase(db());
   await closeMongo();
 });
 

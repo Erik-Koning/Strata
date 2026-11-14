@@ -1,12 +1,10 @@
-// The dedupe stage against MongoDB, with the stub provider (the same words give the same vector), on a database of its
-// own on MONGODB_URI's server, dropped afterwards: rewordings collapse into the memory kept, different facts don't, a
+// The dedupe stage against MongoDB, with the stub provider (the same words give the same vector), on the run's database
+// (test/run-database.ts), emptied before and after: rewordings collapse into the memory kept, different facts don't, a
 // candidate never takes an active memory's place, and running it twice changes nothing.
-import { randomBytes } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { emptyDatabase, runDatabaseUri } from "./run-database.ts";
 
-const name = `am_dedupe_${process.env.A6G_NAMESPACE?.replace(/[^a-z0-9]/gi, "_") ?? randomBytes(4).toString("hex")}`;
-const base = process.env.MONGODB_URI ?? "mongodb://localhost:9317/?directConnection=true";
-process.env.MONGODB_URI = base.replace(/\/([^/?]*)(\?|$)/, `/${name}$2`);
+process.env.MONGODB_URI = runDatabaseUri();
 process.env.MEMORY_AI_PROVIDER = "stub";
 
 const { dedupeStage } = await import("../server/jobs/dedupe.ts");
@@ -40,6 +38,7 @@ const dedupe = (limit = 500) => dedupeStage.run({ runId, limit });
 const get = (id: InstanceType<typeof ObjectId>) => memories().findOne({ _id: id });
 
 beforeAll(async () => {
+  await emptyDatabase(db());
   await ensureIndexes({ wait: false });
 });
 beforeEach(async () => {
@@ -47,7 +46,7 @@ beforeEach(async () => {
   await audits().deleteMany({});
 });
 afterAll(async () => {
-  await db().dropDatabase();
+  await emptyDatabase(db());
   await closeMongo();
 });
 

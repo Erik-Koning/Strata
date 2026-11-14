@@ -1,12 +1,10 @@
-// Forgetting against MongoDB, with the stub provider, on a database of its own on MONGODB_URI's server, dropped
-// afterwards: the words go from every event of the person's that repeated them (decision d5), the rest of each event
-// stays, the event the memory was made from is deleted, and a dry run counts all of it while changing nothing.
-import { randomBytes } from "node:crypto";
+// Forgetting against MongoDB, with the stub provider, on the run's database (test/run-database.ts), emptied before and
+// after: the words go from every event of the person's that repeated them (decision d5), the rest of each event stays,
+// the event the memory was made from is deleted, and a dry run counts all of it while changing nothing.
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { emptyDatabase, runDatabaseUri } from "./run-database.ts";
 
-const name = `am_forget_${process.env.A6G_NAMESPACE?.replace(/[^a-z0-9]/gi, "_") ?? randomBytes(4).toString("hex")}`;
-const base = process.env.MONGODB_URI ?? "mongodb://localhost:9317/?directConnection=true";
-process.env.MONGODB_URI = base.replace(/\/([^/?]*)(\?|$)/, `/${name}$2`);
+process.env.MONGODB_URI = runDatabaseUri();
 process.env.MEMORY_AI_PROVIDER = "stub";
 
 const { extractEvents } = await import("../server/jobs/extract.ts");
@@ -51,6 +49,7 @@ const actor = { kind: "user" as const, id: "lin", label: "Lin" };
 const textOf = async (id: string) => (await events().findOne({ id }))?.payload.text;
 
 beforeAll(async () => {
+  await emptyDatabase(db());
   await ensureIndexes({ wait: false });
 });
 beforeEach(async () => {
@@ -63,7 +62,7 @@ beforeEach(async () => {
   ]);
 });
 afterAll(async () => {
-  await db().dropDatabase();
+  await emptyDatabase(db());
   await closeMongo();
 });
 

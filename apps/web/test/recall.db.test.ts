@@ -1,12 +1,10 @@
-// Recall against MongoDB's vector index, with the stub provider (the same words give the same vector), on a database of
-// its own on MONGODB_URI's server, dropped afterwards. The index's status filter trails the collection by about a
+// Recall against MongoDB's vector index, with the stub provider (the same words give the same vector), on the run's
+// database (test/run-database.ts), emptied before and after. The index's status filter trails the collection by about a
 // second (#114): a memory superseded or archived a moment ago must not come back in that window.
-import { randomBytes } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { emptyDatabase, runDatabaseUri } from "./run-database.ts";
 
-const name = `am_recall_${process.env.A6G_NAMESPACE?.replace(/[^a-z0-9]/gi, "_") ?? randomBytes(4).toString("hex")}`;
-const base = process.env.MONGODB_URI ?? "mongodb://localhost:9317/?directConnection=true";
-process.env.MONGODB_URI = base.replace(/\/([^/?]*)(\?|$)/, `/${name}$2`);
+process.env.MONGODB_URI = runDatabaseUri();
 process.env.MEMORY_AI_PROVIDER = "stub";
 
 const { recall } = await import("../server/memory/recall.ts");
@@ -60,13 +58,14 @@ const indexed = async (id: InstanceType<typeof ObjectId>, text: string) => {
 
 let vector: "ready" | "pending" | "unavailable" = "unavailable";
 beforeAll(async () => {
+  await emptyDatabase(db());
   ({ vector } = await ensureIndexes({ wait: true, timeoutMs: 120_000 }));
 });
 beforeEach(async () => {
   await memories().deleteMany({});
 });
 afterAll(async () => {
-  await db().dropDatabase();
+  await emptyDatabase(db());
   await closeMongo();
 });
 

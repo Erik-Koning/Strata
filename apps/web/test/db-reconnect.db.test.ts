@@ -1,15 +1,15 @@
-// The app's MongoDB client after an outage at start (task #84), on a database of its own on MONGODB_URI's server,
-// dropped afterwards: the app points at a port where nothing answers yet, its first call fails, and once MongoDB answers
-// there the same mongo()/db()/auth() helpers work again without a restart. The port is a small proxy to the real server,
-// closed at first, so the URI the app reads never changes, as in a real outage.
+// The app's MongoDB client after an outage at start (task #84), on the run's database (test/run-database.ts), emptied
+// before and after: the app points at a port where nothing answers yet, its first call fails, and once MongoDB answers
+// there the same mongo()/db()/auth() helpers work again without a restart. The port is a small proxy to the real
+// server, closed at first, so the URI the app reads never changes, as in a real outage.
 import { randomBytes } from "node:crypto";
 import { createServer, type Server, type Socket, connect as tcpConnect } from "node:net";
 import { afterAll, describe, expect, it } from "vitest";
+import { emptyDatabase, runDatabaseUri } from "./run-database.ts";
 
-const name = `am_reconnect_${process.env.A6G_NAMESPACE?.replace(/[^a-z0-9]/gi, "_") ?? randomBytes(4).toString("hex")}`;
-const real = new URL(
-  (process.env.MONGODB_URI ?? "mongodb://localhost:9317/?directConnection=true").replace(/^mongodb:/, "http:"),
-);
+// The run's database on the real server; the app reaches it only through the proxy.
+const real = new URL(runDatabaseUri().replace(/^mongodb:/, "http:"));
+const name = real.pathname.slice(1);
 
 // A port nothing listens on yet: taken from the system, then let go.
 const port = await new Promise<number>((resolve) => {
@@ -41,9 +41,7 @@ function mongoComesBack(): Promise<void> {
 }
 
 afterAll(async () => {
-  await db()
-    .dropDatabase()
-    .catch(() => {});
+  await emptyDatabase(db()).catch(() => {});
   await closeMongo();
   for (const s of sockets) s.destroy();
   await new Promise((resolve) => (proxy ? proxy.close(resolve) : resolve(undefined)));
