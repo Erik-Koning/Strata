@@ -1,0 +1,115 @@
+# CI: exactly what the team's gate runs (.a6g/adapters/gate.sh: install, typecheck, lint, test, test:db, build, in that
+# order), then the brief's acceptance list and the end-to-end suite against the built app. One job, one MongoDB.
+#
+# Nothing here is secret and nothing is deployed: the AI provider is the stub, and the service token is made in the
+# job, masked, and thrown away with it. Keep the gate's steps identical to gate.sh; change both together.
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      CI: "1"
+      # The Atlas-local image, as the team runs it (Atlas Search and $vectorSearch work). Search indexes are eventually
+      # consistent; db:indexes and the database tests wait for them to be queryable.
+      MONGODB_URI: mongodb://localhost:27017/?directConnection=true
+      MEMORY_AI_PROVIDER: stub
+      NEXT_TELEMETRY_DISABLED: "1"
+    services:
+      mongodb:
+        image: mongodb/mongodb-atlas-local:8.0
+        ports:
+          - 27017:27017
+        # The image's own health check, polled more often than its default 30s, so the job starts once it's healthy.
+        options: >-
+          --health-cmd "/usr/local/bin/runner healthcheck"
+          --health-interval 5s
+          --health-timeout 30s
+          --health-start-period 60s
+          --health-retries 30
+    steps:
+      - uses: actions/checkout@v5
+
+      # pnpm's version from package.json's packageManager; node's from .nvmrc.
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Generate a service token for this job
+        run: |
+          token="$(openssl rand -hex 32)"
+          echo "::add-mask::$token"
+          echo "MEMORY_API_TOKEN=$token" >> "$GITHUB_ENV"
+
+      # --- the gate (.a6g/adapters/gate.sh) ---
+      - name: install
+        run: pnpm install --frozen-lockfile --prefer-offline
+      - name: typecheck
+        run: pnpm run typecheck
+      - name: lint
+        run: pnpm run lint
+      - name: test
+        run: pnpm run test
+      - name: test:db
+        run: pnpm run test:db
+      - name: build
+        run: pnpm run build
+
+      # --- the finish line's acceptance list ---
+      - name: test:acceptance
+        run: pnpm run test:acceptance
+
+      # --- the end-to-end suite, against the built app on its own database ---
+      - name: Install the browser
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Start the app
+        env:
+          PORT: "3000"
+          MONGODB_URI: mongodb://localhost:27017/strata_e2e?directConnection=true
+        run: |
+          pnpm run db:indexes
+          nohup pnpm --filter @strata/web run start > "$RUNNER_TEMP/app.log" 2>&1 &
+          for _ in $(seq 1 60); do
+            curl -fs -o /dev/null --max-time 2 http://localhost:3000/api/health && exit 0
+            sleep 2
+          done
+          echo "The app didn't answer on http://localhost:3000/api/health in 2 minutes"
+          cat "$RUNNER_TEMP/app.log"
+          exit 1
+
+      - name: test:e2e
+        env:
+          PLAYWRIGHT_BASE_URL: http://localhost:3000
+          MONGODB_URI: mongodb://localhost:27017/strata_e2e?directConnection=true
+          A6G_NAMESPACE: ci-${{ github.run_id }}-${{ github.run_attempt }}
+        run: pnpm run test:e2e
+
+      - name: The app's log
+        if: failure()
+        run: cat "$RUNNER_TEMP/app.log" || true
+
+      - name: Keep the report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 7
