@@ -21,8 +21,12 @@ const STOP = new Set(
   ),
 );
 
+// Marks inside a word keep it whole ("next.js", "v1.2", "c++", "c#"); a full stop, dash or underscore at its end is the
+// sentence's, not the word's, so "deploy." and "deploy" are one token.
 export function words(text: string): string[] {
-  return (text.toLowerCase().match(/[a-z0-9][a-z0-9_.+#-]*/g) ?? []).filter((w) => w.length > 1 && !STOP.has(w));
+  return (text.toLowerCase().match(/[a-z0-9][a-z0-9_.+#-]*/g) ?? [])
+    .map((w) => w.replace(/[._-]+$/, ""))
+    .filter((w) => w.length > 1 && !STOP.has(w));
 }
 
 // FNV-1a, 32 bits.
