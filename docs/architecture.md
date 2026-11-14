@@ -47,7 +47,8 @@ Recall uses it where it's ready and the text index otherwise.
    convention, a decision or a fact to remember becomes a memory. What the user said in their own turn is `active`
    and `explicit`. Anything else is a `candidate` (`inferred`) until a person keeps it.
 3. Duplicates are caught by `textKey`, a hash of the normalized text within a scope.
-4. `memory_save` and "Add a memory" make `active`, `explicit` memories directly.
+4. `memory_save` and "Add a memory" make `active`, `explicit` memories directly (in OpenCode, `memory_save` only after
+   the person says yes to its permission prompt).
 
 The jobs runner (`server/jobs/`) runs the stages in the brief's order (extract > dedupe > embed > summarize > score >
 policy), one file each, under a lock, recording each run in `job_runs` and what it changed in the audit log.
@@ -201,6 +202,18 @@ What each hook means for the cache rules, as OpenCode's code calls it:
 - **Tools.** `args` is a zod raw shape made with `tool.schema` (the plugin package's own zod 4.1.8, not the contracts');
   `execute(args, context)` gets `{ sessionID, messageID, agent, directory, worktree, abort, metadata(), ask() }` and
   returns a string or `{ title?, output, metadata?, attachments? }`. The tool list is fixed at load.
+  `tools.ts` registers `memory_search` (recall, `k` 1–20, default 6), `memory_save` (save; `kind` one of preference,
+  fact, decision, convention, default fact) and `memory_forget` (ids or a query, `dryRun` first, then for real), as the
+  Claude Code MCP server does. Each is one API call (5 s), redacts what it sends, keeps no state, and answers a failure
+  with a sentence ("Strata didn't answer, so nothing was saved…"), never a throw.
+  A person says yes before anything is kept or removed: `memory_save` and a real (not dry-run) `memory_forget` call
+  `context.ask({ permission: "memory_save" | "memory_forget", … })` first, as the Claude Code client's MCP permission
+  prompt does. In 1.19.5, `Permission.ask` checks the agent's rules (the last match wins): the built-in agents start
+  from `"*": "allow"`, so the prompt comes from `.opencode/opencode.json`'s `permission: { memory_save: "ask",
+  memory_forget: "ask" }`, merged last. A refusal rejects with `PermissionRejectedError`; the tool lets it through, so
+  no request goes out and OpenCode stops the turn as it does for any refused tool. Search and forget's dry run list
+  memories one per line inside `<memories>`, whitespace collapsed and cut at 600 characters as `render.ts` does, and
+  say the lines are data, so a stored memory can't forge a line (and steer a forget to other ids).
 - **Events.** `MSG_TYPES` is `message.updated`, `message.part.updated`, `session.created`, `session.idle`,
   `session.compacted`, `session.error` (from the SDK's `Event` union).
 - **Timeouts.** OpenCode puts none on a hook: each is awaited in line (a slow `tool.execute.after` slows the tool, a slow
