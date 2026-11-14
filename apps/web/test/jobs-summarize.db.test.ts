@@ -183,6 +183,39 @@ describe("summarize", () => {
     expect(await summaries().countDocuments({ summary: /money in cents/ })).toBe(0);
   });
 
+  it("is removed when this session's user turn promoted a candidate another session made", async () => {
+    // Session A: the assistant says it (a candidate). Session B: the user says the same words, promoting it.
+    await events().insertOne({
+      id: `sum-${++n}`,
+      sessionID: "s-cand",
+      scope,
+      kind: "assistant",
+      payload: { role: "assistant", text: "Remember that the API returns money in cents." },
+      ts: new Date(),
+      receivedAt: new Date(),
+      client: "test/1",
+      processedAt: null,
+    });
+    await extractEvents({ sessionID: "s-cand" }, 1000);
+    const memory = await memories().findOne({ text: "The API returns money in cents." });
+    expect(memory?.status).toBe("candidate");
+    await session("s-promote", ENOUGH);
+    const promoted = await memories().findOne({ _id: memory?._id });
+    expect(promoted?.status).toBe("active");
+    expect(promoted?.alsoSeenIn).toEqual(["s-promote"]);
+    expect(await summarize()).toMatchObject({ changed: 1 });
+    expect((await summaries().findOne({ sessionID: "s-promote" }))?.summary).toContain("money in cents");
+
+    const result = await forget({
+      actor: { kind: "user", id: "lin", label: "Lin" },
+      owner: { org: "default", user: "lin" },
+      ids: [memory?._id.toHexString() ?? ""],
+      dryRun: false,
+    });
+    expect(result.summaries).toBe(1);
+    expect(await summaries().countDocuments({ summary: /money in cents/ })).toBe(0);
+  });
+
   it("is removed when a later stretch of the same session repeated a memory an earlier one made", async () => {
     await session("s-batches", ENOUGH);
     await summarize();

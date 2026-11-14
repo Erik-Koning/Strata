@@ -33,6 +33,8 @@ export async function addMemory(input: NewMemory): Promise<{ memory: MemoryDoc; 
         { _id: existing._id },
         { $set: { status: "active", trust: input.trust, updatedAt: new Date() } },
       );
+      // The promoting session repeated it too: recorded, so its summary names the memory and forget reaches it.
+      await seenAgain(existing, input.provenance.sessionID);
       return { memory: { ...existing, status: "active", trust: input.trust }, created: false };
     }
     await seenAgain(existing, input.provenance.sessionID);
