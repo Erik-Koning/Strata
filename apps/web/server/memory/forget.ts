@@ -1,10 +1,16 @@
-// Forgetting: the memories named (or every one a query matches), the events they came from, and every summary made from
-// either. A dry run counts what would go and removes nothing, so a person sees it before they confirm. What went is in
-// the audit log.
+// Forgetting: the memories named (or every one a query matches), the events they came from, their words in the person's
+// other events (decision d5), and every summary made from any of those. The event a memory was made from is deleted; an
+// event elsewhere that repeated it keeps everything but the words, which become a fixed marker, and a summary made from
+// it (a compaction's, the summarize stage's) is removed, since it may hold the words in its own. A dry run counts what
+// would go or change and touches nothing, so a person sees it before they confirm. What went is in the audit log.
 import type { ForgetResponse, Scope } from "@strata/contracts";
-import { ObjectId } from "mongodb";
+import { type AnyBulkWriteOperation, ObjectId } from "mongodb";
 import { audit } from "../audit.ts";
-import { type AuditDoc, events, memories, summaries } from "../collections.ts";
+import { type AuditDoc, type EventDoc, events, type MemoryDoc, memories, summaries } from "../collections.ts";
+import { normalize } from "./extract.ts";
+import { textKey } from "./store.ts";
+
+export const FORGOTTEN = "[REDACTED:forgotten]";
 
 export interface ForgetInput {
   actor: AuditDoc["actor"];
@@ -15,6 +21,8 @@ export interface ForgetInput {
   dryRun: boolean;
 }
 
+type Target = Pick<MemoryDoc, "_id" | "scope" | "text" | "textKey" | "provenance" | "alsoSeenIn">;
+
 export async function forget(input: ForgetInput): Promise<ForgetResponse> {
   const own = { "scope.org": input.owner.org, "scope.user": input.owner.user };
   const filter = input.ids?.length
@@ -24,35 +32,126 @@ export async function forget(input: ForgetInput): Promise<ForgetResponse> {
         ...(input.owner.project ? { "scope.project": input.owner.project } : {}),
         $text: { $search: input.query ?? "" },
       };
-  const targets = await memories()
-    .find(filter, { projection: { _id: 1, "provenance.eventId": 1 } })
+  const targets: Target[] = await memories()
+    .find(filter, { projection: { _id: 1, scope: 1, text: 1, textKey: 1, provenance: 1, alsoSeenIn: 1 } })
     .limit(500)
     .toArray();
   const ids = targets.map((m) => m._id.toHexString());
   const eventIds = targets.map((m) => m.provenance?.eventId).filter((id): id is string => Boolean(id));
-  const summaryFilter = { "scope.user": input.owner.user, sourceIds: { $in: [...ids, ...eventIds] } };
+  const eventFilter = { id: { $in: eventIds }, "scope.org": input.owner.org, "scope.user": input.owner.user };
+  if (!ids.length) return { dryRun: input.dryRun, ids, memories: 0, summaries: 0, events: 0 };
+  const { rewrites, rewritten } = await repeats(input.owner, targets, eventIds);
+  const summaryFilter = {
+    "scope.org": input.owner.org,
+    "scope.user": input.owner.user,
+    sourceIds: { $in: [...ids, ...eventIds, ...rewritten] },
+  };
   if (input.dryRun) {
-    const [summaryCount, eventCount] = ids.length
-      ? await Promise.all([
-          summaries().countDocuments(summaryFilter),
-          events().countDocuments({ id: { $in: eventIds }, "scope.user": input.owner.user }),
-        ])
-      : [0, 0];
-    return { dryRun: true, ids, memories: ids.length, summaries: summaryCount, events: eventCount };
+    const [summaryCount, eventCount] = await Promise.all([
+      summaries().countDocuments(summaryFilter),
+      events().countDocuments(eventFilter),
+    ]);
+    return { dryRun: true, ids, memories: ids.length, summaries: summaryCount, events: eventCount + rewrites.length };
   }
-  if (!ids.length) return { dryRun: false, ids, memories: 0, summaries: 0, events: 0 };
-  const [m, s, e] = await Promise.all([
+  const [m, s, e, r] = await Promise.all([
     memories().deleteMany({ ...own, _id: { $in: targets.map((t) => t._id) } }),
     summaries().deleteMany(summaryFilter),
-    events().deleteMany({ id: { $in: eventIds }, "scope.user": input.owner.user }),
+    events().deleteMany(eventFilter),
+    rewrites.length ? events().bulkWrite(rewrites, { ordered: false }) : null,
   ]);
-  const result = { dryRun: false, ids, memories: m.deletedCount, summaries: s.deletedCount, events: e.deletedCount };
+  const redacted = r?.modifiedCount ?? 0;
+  const result = {
+    dryRun: false,
+    ids,
+    memories: m.deletedCount,
+    summaries: s.deletedCount,
+    events: e.deletedCount + redacted,
+  };
   await audit({
     actor: input.actor,
     action: "memory.forget",
     targetIds: ids,
     scope: input.owner,
-    detail: { by: input.ids?.length ? "ids" : "query", summaries: result.summaries, events: result.events },
+    detail: {
+      by: input.ids?.length ? "ids" : "query",
+      summaries: result.summaries,
+      events: result.events,
+      eventsDeleted: e.deletedCount,
+      eventsRedacted: redacted,
+    },
   });
   return result;
+}
+
+// The person's events, other than the ones being deleted, that hold a forgotten memory's words, each with the words
+// replaced, and their ids (a summary made from one goes too). Looked for in every field of the payload (a tool's arguments, a transcript's messages too) of every event in
+// the sessions the memory names (where it was made, and `alsoSeenIn`) and, since `alsoSeenIn` keeps only the last 20,
+// in every session where an event of the memory's project has the words in its main text. A match counts when its
+// textKey is the memory's: the same words, in any case and spacing. Longer phrases go first, so one forgotten memory
+// that holds another's words is taken whole.
+async function repeats(
+  owner: ForgetInput["owner"],
+  targets: Target[],
+  deleted: string[],
+): Promise<{ rewrites: AnyBulkWriteOperation<EventDoc>[]; rewritten: string[] }> {
+  const matchers = targets
+    .map((t) => ({ project: t.scope.project, key: t.textKey, size: normalize(t.text).length, re: phrase(t.text) }))
+    .filter((m): m is { project: string; key: string; size: number; re: Phrase } => Boolean(m.re))
+    .sort((a, b) => b.size - a.size);
+  if (!matchers.length) return { rewrites: [], rewritten: [] };
+  const mine = { "scope.org": owner.org, "scope.user": owner.user };
+  const named = targets.flatMap((t) => [t.provenance?.sessionID, ...(t.alsoSeenIn ?? [])]);
+  const found: unknown[] = await events().distinct("sessionID", {
+    ...mine,
+    $or: matchers.map((m) => ({ "scope.project": m.project, "payload.text": new RegExp(m.re.loose, "i") })),
+  });
+  const sessions = [...new Set([...named, ...found])].filter((s): s is string => typeof s === "string" && s !== "");
+  const cursor = events().find(
+    { ...mine, id: { $nin: deleted }, sessionID: { $in: sessions } },
+    { projection: { _id: 1, id: 1, scope: 1, payload: 1 } },
+  );
+  const rewrites: AnyBulkWriteOperation<EventDoc>[] = [];
+  const rewritten: string[] = [];
+  for await (const event of cursor) {
+    const mine = matchers.filter((m) => m.project === event.scope.project);
+    let changed = false;
+    const payload = walk(event.payload, (text) => {
+      let next = text;
+      for (const m of mine)
+        next = next.replace(new RegExp(m.re.strict, "giu"), (words) => (textKey(words) === m.key ? FORGOTTEN : words));
+      if (next !== text) changed = true;
+      return next;
+    }) as Record<string, unknown>;
+    if (!changed) continue;
+    rewrites.push({ updateOne: { filter: { _id: event._id }, update: { $set: { payload } } } });
+    rewritten.push(event.id);
+  }
+  return { rewrites, rewritten };
+}
+
+// The memory's words as a pattern: any case, any run of spacing between words, and the end stops normalize drops.
+// `strict` stops at word edges in any script (a letter, digit or underscore next to it is part of another word, so
+// "cinéma" isn't matched by "ma"), for JavaScript with the u flag; `loose` has no edges, to find candidate sessions in
+// MongoDB, whose driver drops the u flag. Every match is checked by textKey before it's replaced.
+interface Phrase {
+  strict: string;
+  loose: string;
+}
+const STARTS = /^[\p{L}\p{N}_]/u;
+const ENDS = /[\p{L}\p{N}_]$/u;
+function phrase(text: string): Phrase | null {
+  const words = normalize(text).split(" ").filter(Boolean);
+  if (!words.length) return null;
+  const body = words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s+");
+  const start = STARTS.test(words[0]!) ? "(?<![\\p{L}\\p{N}_])" : "";
+  const end = ENDS.test(words.at(-1)!) ? "(?![\\p{L}\\p{N}_])" : "";
+  return { strict: `${start}${body}${end}[.!]*`, loose: `${body}[.!]*` };
+}
+
+function walk(value: unknown, fn: (text: string) => string): unknown {
+  if (typeof value === "string") return fn(value);
+  if (Array.isArray(value)) return value.map((item) => walk(item, fn));
+  if (value && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype)
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, walk(v, fn)]));
+  return value;
 }

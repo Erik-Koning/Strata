@@ -30,6 +30,8 @@ export interface Api {
   events(batch: MemoryEvent[], ms?: number): Promise<EventsResponse | null>;
   // [] when nothing was found or the API couldn't answer in time.
   recall(body: Omit<RecallRequest, "k"> & { k?: number }, ms?: number): Promise<MemoryHit[]>;
+  // The same route for the memory_search tool, which must tell "nothing found" ([]) from "no answer" (null).
+  search(body: Omit<RecallRequest, "k"> & { k?: number }, ms?: number): Promise<MemoryHit[] | null>;
   // null when the API couldn't answer (the caller freezes empty); [] when it answered with nothing.
   frozen(query: { sessionID: string; project: string }, ms?: number): Promise<MemoryHit[] | null>;
   // The summary, or null (no summary, or no answer in time): OpenCode's own compaction then runs as it would.
@@ -106,6 +108,8 @@ export function makeApi(config: Pick<Config, "apiUrl" | "token">, options: ApiOp
     events: (batch, ms = MS.events) => call(EventsResponse, "POST", "/api/memory/events", { batch }, ms),
     recall: async (body, ms = MS.recall) =>
       (await call(RecallResponse, "POST", "/api/memory/recall", body, ms))?.memories ?? [],
+    search: async (body, ms = MS.tool) =>
+      (await call(RecallResponse, "POST", "/api/memory/recall", body, ms))?.memories ?? null,
     frozen: async ({ sessionID, project }, ms = MS.frozen) =>
       (
         await call(

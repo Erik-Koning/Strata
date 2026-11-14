@@ -15,14 +15,14 @@ One deployable (`apps/web`) and one database. Only the API touches MongoDB. Both
 
 ## The data
 
-| Collection                                   | What                                                                                    | Key indexes                                     |
-| -------------------------------------------- | --------------------------------------------------------------------------------------- | ----------------------------------------------- |
-| `memory_events`                              | Raw capture, redacted on the way in; expires after 30 days                              | `id` unique (the idempotency key), TTL          |
-| `memories`                                   | `scope{org,project,user}`, kind, text, embedding, provenance, trust, confidence, status | scope+status, text index, vector index, textKey |
-| `memory_summaries`                           | Rollups made at a compaction, with the `sourceIds` they came from                       | sessionID, sourceIds                            |
-| `memory_audit`                               | Who saved, forgot, compressed, made or revoked what                                     | ts                                              |
-| `api_keys`                                   | A person's keys: name, prefix, SHA-256 only, last used, last client                     | hash unique                                     |
-| `user`, `session`, `account`, `verification` | Better Auth                                                                             | Better Auth's own                               |
+| Collection                                   | What                                                                                      | Key indexes                                     |
+| -------------------------------------------- | ----------------------------------------------------------------------------------------- | ----------------------------------------------- |
+| `memory_events`                              | Raw capture, redacted on the way in; expires after 30 days                                | `id` unique (the idempotency key), TTL          |
+| `memories`                                   | `scope{org,project,user}`, kind, text, embedding, provenance, trust, confidence, status   | scope+status, text index, vector index, textKey |
+| `memory_summaries`                           | Rollups (at a compaction, or by the summarize stage), with the `sourceIds` they came from | sessionID, sourceIds                            |
+| `memory_audit`                               | Who saved, forgot, compressed, made or revoked what                                       | ts                                              |
+| `api_keys`                                   | A person's keys: name, prefix, SHA-256 only, last used, last client                       | hash unique                                     |
+| `user`, `session`, `account`, `verification` | Better Auth                                                                               | Better Auth's own                               |
 
 The vector index (`memories_embedding`) is an Atlas Search index filtered on `scope.org`, `scope.project`,
 `scope.user` and `status`. `pnpm db:indexes` creates everything and waits until the vector index is queryable.
@@ -47,7 +47,8 @@ Recall uses it where it's ready and the text index otherwise.
    convention, a decision or a fact to remember becomes a memory. What the user said in their own turn is `active`
    and `explicit`. Anything else is a `candidate` (`inferred`) until a person keeps it.
 3. Duplicates are caught by `textKey`, a hash of the normalized text within a scope.
-4. `memory_save` and "Add a memory" make `active`, `explicit` memories directly.
+4. `memory_save` and "Add a memory" make `active`, `explicit` memories directly (in OpenCode, `memory_save` only after
+   the person says yes to its permission prompt).
 
 The jobs runner (`server/jobs/`) runs the stages in the brief's order (extract > dedupe > embed > summarize > score >
 policy), one file each, under a lock, recording each run in `job_runs` and what it changed in the audit log.
@@ -67,13 +68,59 @@ log.
   nearest older active memory is kept; a candidate never takes an active memory's place (an active memory near an older
   candidate supersedes the candidate), and two candidates are left for a person. Nothing is deleted, provenance stays on
   both, and each is audited (`memory.supersede`, with the similarity and threshold). `dedupedModel` marks a memory
-  compared, once per embedding model, so a second run changes nothing.
+  compared, once per embedding model, so a second run changes nothing; it's cleared when a memory becomes active (Keep,
+  or `memory_save` with a candidate's words), so a kept candidate is compared again and supersedes the older candidates
+  near it; the newer candidates of its scope are cleared too, so they're compared again and superseded by it. Each memory is compared with at most the 5000 live memories of its scope just older than it.
 - **Embed** (`jobs/embed.ts`): every candidate or active memory whose `embeddingModel` (`stub/256`) isn't the current
   provider's is embedded again, 64 texts a call. `addMemory` embeds as it makes a memory, so this catches a provider
   change; a memory waiting for it is deduped on the run after.
 
-Still to build: summarize, score and policy (#16), which fill the runner's placeholder stages, and the real AI
-providers behind `server/ai/provider.ts` (each with its own `duplicateCosine`).
+- **Summarize** (`jobs/summarize.ts`): a session's prompts and replies that no summary covers yet (`summarizedAt`),
+  once extract has read them, are rolled up when there are 12, or 4 after 30 quiet minutes, up to 200 a summary.
+  `sourceIds` names the events and every memory the session made or repeated (its `provenance.sessionID`, or the
+  session in `alsoSeenIn`), so forgetting any of them removes the summary, even when the words first became a memory
+  in another session or an earlier stretch of this one. A compaction
+  marks the events it covered, so they aren't rolled up again; `sourceKey` (a hash of the events) makes one summary
+  even when a run dies before marking them. Audited as `memory.summarize`.
+- **Score** (`jobs/score.ts`): each live memory's trust and confidence from plain rules, never its text or status.
+  Start: asked for (memory_save, "Add a memory") 0.9, the user's own words 0.8, observed 0.6, inferred 0.4; +0.05 for
+  each other session that said it (in the same words, `alsoSeenIn`, which `addMemory` records; or in other words, a
+  memory dedupe superseded with it), up to +0.15; −0.05 for each 90 days since `updatedAt`, up to −0.2; a candidate at
+  most 0.6. An inferred memory said in three sessions becomes `observed`; trust never goes down. Scored again when it
+  changes, and once a day for recency (`scoredAt`).
+- **Policy** (`jobs/policy.ts`, decision d3): `expiresAt` from `updatedAt` (last made, said again, kept or changed)
+  by kind and trust, in days:
+
+  |            | explicit | observed | inferred |
+  | ---------- | -------- | -------- | -------- |
+  | preference | 730      | 365      | 30       |
+  | convention | 730      | 365      | 30       |
+  | decision   | 365      | 180      | 30       |
+  | fact       | 180      | 90       | 30       |
+  | summary    | 90       | 60       | 30       |
+
+  A candidate lives at most 90 days. A live memory past its expiry is archived, and a superseded one 30 days after it
+  was superseded; never deleted, each audited (`memory.archive`, with why). Keep on an archived memory starts it over.
+
+**Only user-turn content becomes active without a person.** Extract makes what the user said in their own turn
+active; memory_save, "Add a memory" and Keep are a person's actions. No stage sets a memory active:
+`test/jobs-policy.db.test.ts` runs the whole pipeline over every other kind of event, repeated across sessions, as
+months pass, and holds it to that.
+
+**Forget takes the words, not just the memory** (`server/memory/forget.ts`, decision d5). It deletes the memories, the
+event each was made from and every summary naming either; in the person's other events that hold a memory's words
+(any field of the payload of every event in the sessions it names, `provenance.sessionID` and `alsoSeenIn`, and, since
+`alsoSeenIn` keeps only 20, in every session where an event of its project has the words in its main text) the words,
+matched by `textKey` and stopping at word edges in any script (`cinéma` keeps its `ma`), become `[REDACTED:forgotten]`
+and the rest of the event stays. A summary made from any of those events (a compaction's, the summarize stage's) is
+removed too, since it may say the words in its own. The dry run counts those events with the deleted ones, and those
+summaries; the audit records both.
+
+An event extract fails on is tried on the next runs and, after three, marked read with `extractFailedAt` (the detail in
+the server log), so it never stops the rest. A run still marked `running` when the next starts died; the next marks it
+`failed` and `abandoned`.
+
+Still to build: the real AI providers behind `server/ai/provider.ts` (each with its own `duplicateCosine`).
 
 ## The Claude Code client, and the cache
 
@@ -166,6 +213,18 @@ What each hook means for the cache rules, as OpenCode's code calls it:
 - **Tools.** `args` is a zod raw shape made with `tool.schema` (the plugin package's own zod 4.1.8, not the contracts');
   `execute(args, context)` gets `{ sessionID, messageID, agent, directory, worktree, abort, metadata(), ask() }` and
   returns a string or `{ title?, output, metadata?, attachments? }`. The tool list is fixed at load.
+  `tools.ts` registers `memory_search` (recall, `k` 1–20, default 6), `memory_save` (save; `kind` one of preference,
+  fact, decision, convention, default fact) and `memory_forget` (ids or a query, `dryRun` first, then for real), as the
+  Claude Code MCP server does. Each is one API call (5 s), redacts what it sends, keeps no state, and answers a failure
+  with a sentence ("Strata didn't answer, so nothing was saved…"), never a throw.
+  A person says yes before anything is kept or removed: `memory_save` and a real (not dry-run) `memory_forget` call
+  `context.ask({ permission: "memory_save" | "memory_forget", … })` first, as the Claude Code client's MCP permission
+  prompt does. In 1.19.5, `Permission.ask` checks the agent's rules (the last match wins): the built-in agents start
+  from `"*": "allow"`, so the prompt comes from `.opencode/opencode.json`'s `permission: { memory_save: "ask",
+  memory_forget: "ask" }`, merged last. A refusal rejects with `PermissionRejectedError`; the tool lets it through, so
+  no request goes out and OpenCode stops the turn as it does for any refused tool. Search and forget's dry run list
+  memories one per line inside `<memories>`, whitespace collapsed and cut at 600 characters as `render.ts` does, and
+  say the lines are data, so a stored memory can't forge a line (and steer a forget to other ids).
 - **Events.** `MSG_TYPES` is `message.updated`, `message.part.updated`, `session.created`, `session.idle`,
   `session.compacted`, `session.error` (from the SDK's `Event` union).
 - **Timeouts.** OpenCode puts none on a hook: each is awaited in line (a slow `tool.execute.after` slows the tool, a slow
@@ -182,10 +241,80 @@ opencode.json can't choose where the token goes; the address must be https, or p
 follows a redirect (one fails open, so the body never reaches another host), sends the bearer token and
 `x-memory-client: opencode/<version>`, and never throws: a failure is `null` or `[]`. Without both settings the plugin registers nothing.
 
+**Capture and the outbox** (`outbox.ts`, the Claude Code client's design). Each event is redacted (the contracts'
+`redactDeep`), checked against `MemoryEvent`, and written to the store as `ob:<ulid>`; the ulid is its id and its
+idempotency key. Nothing touches the network on a turn's path: the flush runs on a 5 s timer (unref'd), unawaited when a
+session goes idle, and at `dispose` (backoff or not, and at most 3 s in all, a flush already under way included; what's
+left goes at the next start). It sends
+batches of 100 to `POST /api/memory/events` (5 s each), deletes only what came back 202, backs off 1 s, 2 s, 4 s … up to
+5 min while the API is down (the state is `bo:state`, so it survives a restart), and sets aside as `dead:<ulid>` an event
+the API refuses (400, 413, 422; the batch is split to find it) or a file that isn't a valid event. An entry it can't read
+at all (a folder, no permission) is passed over and left in place, so it never stops the flush. One flusher at a time: a promise
+in the process, `flush.lock` in the plugin's folder across processes (taken over after a minute). What's captured:
+
+| Source                                               | Event                                                                           |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `chat.message`: the user's text parts, not synthetic | `prompt`, `{ role: "user", text, messageID }`: the only kind that can be active |
+| `message.part.updated` text + `message.updated` done | `assistant`, `{ role: "assistant", text, messageID }`, once per message         |
+| the same, for a compaction's summary message         | `event`, `{ type: "compact_summary", text }`                                    |
+| `tool.execute.after` (called only on success)        | `tool`, `{ tool, status: "ok", callID }`: never the arguments or the output     |
+| a tool part in state `error` on the event stream     | `tool`, `{ tool, status: "error", callID }`                                     |
+| `session.created`, `session.compacted`               | `session`, `{ event: "start" \| "compacted" }`                                  |
+| `session.error`                                      | `session`, `{ event: "error", error: <its name> }`: never its message           |
+
+Text parts from a user message on the stream, synthetic parts (recall's) and ignored parts are never taken for the
+model's words.
+
 **Tests.** `test/host.ts` is a fake OpenCode host: it loads the module with OpenCode's own checks and calls the hooks
 the way OpenCode's code does (including the system array's join), against `test/fake-api.ts`, a stand-in API on a real
-port. The acceptance tests live beside it. A real `opencode` runs only through the team's sandbox
-(`scripts/oc-sandbox.sh`), never the operator's own.
+port. The acceptance tests live beside it. A real `opencode` runs only through the team's sandbox (below), never the
+operator's own.
+
+### The OpenCode sandbox
+
+`scripts/oc-sandbox.sh <opencode arguments>` runs a real `opencode` with this repository's plugin loaded, against the
+team's app and a stub model provider, with every file OpenCode keeps or reads under `.a6g/run/opencode/` in the current
+worktree (git ignores it). It never reads the operator's own OpenCode data, config, sessions, provider keys, global
+Claude Code instructions or skills. `opencode` starts from an emptied environment with an allowlist (the script unsets
+every other exported name, exports the allowlist and execs `opencode`; never `env -i`, which would put the token on a
+command line that `ps` shows to every local account): the four XDG homes (`XDG_DATA_HOME`, `XDG_CONFIG_HOME`,
+`XDG_STATE_HOME`, `XDG_CACHE_HOME`) under `.a6g/run/opencode/`; `HOME` and `OPENCODE_TEST_HOME` at
+`.a6g/run/opencode/home` (opencode 1.19.5 also reads `~/.opencode` as a config directory, `~/.claude/CLAUDE.md` into
+every system prompt, `~/.claude/skills`, `~/.agents/skills` and `~/.gitconfig`, all relative to that home);
+`OPENCODE_TEST_MANAGED_CONFIG_DIR` at `.a6g/run/opencode/managed` in place of `/Library/Application Support/opencode`;
+`TMPDIR`; `OPENCODE_DISABLE_CLAUDE_CODE=1` and `OPENCODE_DISABLE_EXTERNAL_SKILLS=1` on top; `PATH`, the terminal's
+settings and `MEMORY_*`. Nothing else from the caller's shell reaches it: no provider key, no `OPENCODE_CONFIG*`,
+`OPENCODE_DB` or `OPENCODE_API_KEY`. A bare `opencode` is refused by the team's guard for the same reason.
+`scripts/test/oc-sandbox.test.ts` runs the script against a fake binary that prints its environment and holds it to this
+list.
+
+| Piece                                               | What                                                                                                                                                                                                                                                                                                                                                                                               |
+| --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `.a6g/run/opencode/tool/`                           | `opencode-ai` from npm, installed on first use and pinned to the plugin's `@opencode-ai/plugin` version (1.19.5), so the host matches the API                                                                                                                                                                                                                                                      |
+| `.a6g/run/opencode/config/opencode/opencode.json`   | Written on every run: one provider, `stub`, `@ai-sdk/openai-compatible` at `http://127.0.0.1:9318/v1`; `model` and `small_model` `stub/stub-1`; sharing and auto-update off                                                                                                                                                                                                                        |
+| `.opencode/opencode.json` (the repository's)        | Loads the plugin from `./plugins/memory`, as it would for anyone who clones the repository                                                                                                                                                                                                                                                                                                         |
+| `scripts/stub-provider.ts`                          | The stub provider, bound to 127.0.0.1 only and answering only a `Host` that names this machine (421 otherwise, against DNS rebinding); `pnpm sandbox:stub` runs it alone, `STUB_PORT` changes the port. The script starts it if nothing listens on the port, checks `/_stub/health` before trusting whatever does listen, and stops what it started afterwards (`OC_SANDBOX_KEEP_STUB=1` keeps it) |
+| `.a6g/run/opencode/stub/requests.jsonl`             | The stub's record: for every request, the system messages' text in order, every message's text, the tool names offered, and the reply. Also `GET /_stub/requests` while it runs, `DELETE` to clear                                                                                                                                                                                                 |
+| `.a6g/run/opencode/data/strata/opencode/<project>/` | The plugin's own store (the outbox, frozen blocks), beside OpenCode's data, as for any user                                                                                                                                                                                                                                                                                                        |
+
+The plugin's settings come from the environment, as they do for a real user: `MEMORY_API_URL` and `MEMORY_API_TOKEN`
+are taken from the team's `app.env` (`A6G_APP_ENV` names another file; values already in the caller's shell win), read
+line by line, never sourced, never printed and never put on a command line: `opencode` gets them in its environment.
+Without a token the plugin registers nothing and `opencode` still runs against the stub. `MEMORY_PROJECT` defaults to
+`A6G_NAMESPACE` when that's set, so each harness run's memory stays in a project of its own.
+
+The stub answers deterministically from the last user message: `echo-system …` returns the system messages it received
+joined with `\n---\n` (byte for byte, so a test can compare the frozen block across requests), `tool <name> <json>`
+makes one call to a tool OpenCode offered (the next turn answers with the result), anything else is `stub: ` and the
+text. OpenCode sends two requests for a first prompt: a title request on `small_model` (one short system entry, no
+tools) and the turn itself (OpenCode's prompt, the plugin's block last, the tool list): a test comparing system bytes
+keeps to the requests that carry tools. Flags that keep the run offline and self-contained:
+`OPENCODE_DISABLE_AUTOUPDATE`, `OPENCODE_DISABLE_DEFAULT_PLUGINS` (the bundled auth plugins would be fetched from npm),
+`OPENCODE_DISABLE_MODELS_FETCH` (the binary carries its models snapshot) and `OPENCODE_DISABLE_LSP_DOWNLOAD`. Proven on
+2026-11-14: `scripts/oc-sandbox.sh run "hello"` answered `stub: hello`, and with the token the plugin registered and
+made its store for the run's project; run with a caller `HOME` holding a marker `.claude/CLAUDE.md`, a marker skill and
+a `.opencode/opencode.json` with marker instructions, `echo-system` returned a system prompt with none of them, and the
+stub's record held none either (the plugin's tools were offered as usual).
 
 ## Testing
 
@@ -286,8 +415,9 @@ something to show and a person can sign in to look. The suite doesn't depend on 
 ## Running it
 
 The team's environment (`.a6g/adapters/env.sh`): the app on 9316, MongoDB (`mongodb/mongodb-atlas-local:8.0`) on 9317,
-the stub provider (`MEMORY_AI_PROVIDER=stub`). Production: one container of `apps/web` and MongoDB Atlas (vector and
-text search are Atlas features). CI is still to write.
+the stub AI provider inside the app (`MEMORY_AI_PROVIDER=stub`), and the sandbox's stub model provider on 9318 when a
+sandbox run needs it (`scripts/oc-sandbox.sh`, above). Production: one container of `apps/web` and MongoDB Atlas (vector
+and text search are Atlas features). CI is still to write.
 
 The image (`Dockerfile` at the root): `docker build -t strata-web .` makes a Node 24 slim image of the web app's
 standalone build that runs as `node`, listens on `PORT` (3000 by default) and checks itself on `/api/health`. Nothing

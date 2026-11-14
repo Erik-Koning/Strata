@@ -39,6 +39,21 @@ function describe(entry: AuditDoc): { icon: typeof Trash2; text: string; tone: s
         tone: "text-ink-2",
         text: `Superseded a near-duplicate of another memory (${Math.round(Number(d.similarity ?? 0) * 100)}% alike)`,
       };
+    case "memory.summarize":
+      return {
+        icon: Wand2,
+        tone: "text-ink-2",
+        text: `Summarized a session (${n(Number(d.events ?? 0), "message")})`,
+      };
+    case "memory.archive":
+      return {
+        icon: Archive,
+        tone: "text-ink-2",
+        text:
+          d.reason === "superseded"
+            ? "Archived a near-duplicate a month after it was superseded"
+            : `Archived ${d.was === "candidate" ? "a candidate nobody kept" : "a memory"} that reached its expiry`,
+      };
     case "key.create":
       return { icon: KeyRound, tone: "text-accent-text", text: `Made the API key “${String(d.name ?? "")}”` };
     case "key.revoke":

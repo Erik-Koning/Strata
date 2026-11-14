@@ -1,8 +1,8 @@
 "use client";
 import type { MemoryStatus } from "@strata/contracts";
 // The memories, with what each one is and where it came from in view, and forgetting done deliberately: what goes
-// (the memories, the summaries made from them, the events they came from) is counted and shown before anything is
-// removed, and the person confirms once.
+// (the memories, the summaries made from them, and their words in the captured events) is counted and shown before
+// anything changes, and the person confirms once.
 import { Archive, CheckCircle2, LoaderCircle, Trash2, X } from "lucide-react";
 import { useRef, useState, useTransition } from "react";
 import { KindChip, StatusChip } from "../../../components/chips.tsx";
@@ -171,17 +171,17 @@ export function MemoryList({ rows }: { rows: MemoryRow[] }) {
           </h2>
           {counts ? (
             <>
-              <p className="mt-2 text-[14.5px] text-ink-2">This removes, for good:</p>
+              <p className="mt-2 text-[14.5px] text-ink-2">This can't be undone:</p>
               <ul className="mt-3 grid gap-1.5 text-[14.5px]">
                 <li className="flex justify-between rounded-[8px] bg-surface-2 px-3 py-2">
-                  <span>Memories</span> <span className="font-mono tabular-nums">{counts.memories}</span>
+                  <span>Memories removed</span> <span className="font-mono tabular-nums">{counts.memories}</span>
                 </li>
                 <li className="flex justify-between rounded-[8px] bg-surface-2 px-3 py-2">
-                  <span>Summaries made from them</span>{" "}
+                  <span>Summaries made from them, removed</span>{" "}
                   <span className="font-mono tabular-nums">{counts.summaries}</span>
                 </li>
                 <li className="flex justify-between rounded-[8px] bg-surface-2 px-3 py-2">
-                  <span>Captured events they came from</span>{" "}
+                  <span>Captured events their words are taken from</span>{" "}
                   <span className="font-mono tabular-nums">{counts.events}</span>
                 </li>
               </ul>
