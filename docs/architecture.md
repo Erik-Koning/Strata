@@ -460,3 +460,8 @@ database (idempotent; it waits for the vector index and exits 1 if it isn't quer
 container, with `PUBLIC_PLUGIN_SOURCE` set to the repository's git URL: /connect tells people to install the plugin
 from it, and without it shows no source at all (the container's own path means nothing on their machines). `db:seed`
 isn't in the image: it's for the team's environment.
+
+`apps/web/next-env.d.ts` is generated, never committed: `next dev` writes it with imports from `.next/dev/types`,
+`next typegen` and `next build` from `.next/types`, so a tracked copy flips with every gate. It's gitignored;
+`pnpm typecheck` (`next typegen && tsc -p .`) writes it before `tsc` reads it, so a fresh checkout typechecks before
+any build. If `tsc` complains it's missing, run `next typegen` (#24).
