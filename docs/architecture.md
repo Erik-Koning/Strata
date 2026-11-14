@@ -86,7 +86,7 @@ the brief's `Plugin.define`/`ctx.session.hook`/`ctx.storage` sketch maps onto it
 | The brief's sketch                         | OpenCode 1.19.5                                                                                              | Module (task)         |
 | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------ | --------------------- |
 | `Plugin.define({ id, setup })`             | `export default { id: "strata-memory", server }`; `server(input, options)` returns the hooks                 | `index.ts` (#7)       |
-| `ctx.options`                              | `options`, from `"plugin": [["./plugins/memory", { … }]]` in opencode.json (the address, never the token)    | `config.ts` (#7)      |
+| `ctx.options`                              | `options`, from `"plugin": [["./plugins/memory", { … }]]` in opencode.json (the project; no URL or token)    | `config.ts` (#7)      |
 | `ctx.storage`                              | None exists. A key-value folder of our own: `$XDG_DATA_HOME/strata/opencode/<project>/kv` (or `MEMORY_HOME`) | `store.ts` (#7)       |
 | `session.hook("prompt")`, `e.prompt.text`  | `chat.message({ sessionID, agent, model, messageID, variant }, { message, parts })`, before the save         | `recall.ts` (#10)     |
 | `session.hook("context")`, `e.system.push` | `experimental.chat.system.transform({ sessionID?, model }, { system: string[] })`, before every request      | `freeze.ts` (#9)      |
@@ -127,9 +127,10 @@ What each hook means for the cache rules, as OpenCode's code calls it:
 
 **How it's put together.** `index.ts` only registers: it builds one context (settings, `api.ts`, the store, OpenCode's
 client, a logger) and wires each hook to its module, so the tasks after it each change one file. `api.ts` reads
-`MEMORY_API_URL` and `MEMORY_API_TOKEN` from the environment (the address may also come from the plugin's options; the
-token only from the environment), sends the bearer token and `x-memory-client: opencode/<version>`, and never throws: a
-failure is `null` or `[]`. Without both settings the plugin registers nothing.
+`MEMORY_API_URL` and `MEMORY_API_TOKEN` from the environment only (never the plugin's options, so a committed
+opencode.json can't choose where the token goes; the address must be https, or plain http to this machine), never
+follows a redirect (one fails open, so the body never reaches another host), sends the bearer token and
+`x-memory-client: opencode/<version>`, and never throws: a failure is `null` or `[]`. Without both settings the plugin registers nothing.
 
 **Tests.** `test/host.ts` is a fake OpenCode host: it loads the module with OpenCode's own checks and calls the hooks
 the way OpenCode's code does (including the system array's join), against `test/fake-api.ts`, a stand-in API on a real

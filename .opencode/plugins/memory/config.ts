@@ -1,8 +1,8 @@
 // Where the plugin talks to, as whom, about which project, and where it keeps its state.
 //
-// The address and the token come from the environment: MEMORY_API_URL and MEMORY_API_TOKEN. The address may also come
-// from the plugin's options in opencode.json (["./plugins/memory", { "apiUrl": "…" }]); the token never does, so it
-// never sits in a file that gets committed. Without both, the plugin registers nothing at all.
+// The address and the token come from the environment only: MEMORY_API_URL and MEMORY_API_TOKEN. Neither comes from
+// the plugin's options in opencode.json, so a project's committed file can't hold the token or choose where it goes.
+// The address must be https, or plain http to this machine. Without both, the plugin registers nothing at all.
 import { execFileSync } from "node:child_process";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
@@ -42,11 +42,25 @@ export function memoryHome(env: Env, project: string): string {
 
 // `where` is the folder OpenCode was opened in (the plugin input's worktree, else its directory).
 export function loadConfig(env: Env, where: string, options: Options = {}): Config | null {
-  const apiUrl = setting(env.MEMORY_API_URL, options.apiUrl);
+  const apiUrl = setting(env.MEMORY_API_URL);
   const token = setting(env.MEMORY_API_TOKEN);
-  if (!apiUrl || !token) return null;
+  if (!apiUrl || !token || !safeAddress(apiUrl)) return null;
   const project = setting(env.MEMORY_PROJECT, options.project) ?? projectOf(where);
   return { apiUrl: apiUrl.replace(/\/+$/, ""), token, home: memoryHome(env, project), project };
+}
+
+// https anywhere; plain http only to this machine (the token would cross the network in the clear otherwise).
+export function safeAddress(address: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(address);
+  } catch {
+    return false;
+  }
+  if (url.protocol === "https:") return true;
+  if (url.protocol !== "http:") return false;
+  const host = url.hostname.replace(/^\[|\]$/g, "");
+  return host === "localhost" || host === "::1" || /^127(\.\d{1,3}){3}$/.test(host);
 }
 
 // The same project name the Claude Code client gives (clients/claude-code/src/config.ts), so both clients share one

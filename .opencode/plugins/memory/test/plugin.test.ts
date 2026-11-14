@@ -61,7 +61,9 @@ describe("loading", () => {
     expect(host.hooks).toEqual({});
     const { request } = await host.prompt("ses_off", "hello");
     expect(request.system).toEqual([BASE_SYSTEM]);
-    expect(host.logs.map((l) => l.message)).toContain("MEMORY_API_URL or MEMORY_API_TOKEN isn't set; Strata stays off");
+    expect(host.logs.map((l) => l.message)).toContain(
+      "MEMORY_API_URL or MEMORY_API_TOKEN isn't set, or the address isn't https (or http to this machine); Strata stays off",
+    );
     expect(fake.requests).toEqual([]);
   });
 });

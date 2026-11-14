@@ -1,3 +1,5 @@
+import { createServer, type IncomingMessage, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
 import type { MemoryEvent } from "@strata/contracts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type ApiFailure, makeApi } from "../api.ts";
@@ -99,6 +101,46 @@ describe("api", () => {
       ["/api/memory/events", 500, "down for the test"],
       ["/api/memory/recall", 200, "the answer didn't have the expected shape"],
     ]);
+  });
+
+  it("never follows a redirect: the other port gets neither the token nor the body, and the call returns null", async () => {
+    const listen = async (handle: (req: IncomingMessage, body: string) => [number, Record<string, string>]) => {
+      const server: Server = createServer((req, res) => {
+        let body = "";
+        req.on("data", (chunk: Buffer) => {
+          body += chunk.toString("utf8");
+        });
+        req.on("end", () => {
+          const [status, headers] = handle(req, body);
+          res.writeHead(status, headers).end();
+        });
+      });
+      await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+      return { server, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}` };
+    };
+    const reached: { authorization: string | undefined; body: string }[] = [];
+    const elsewhere = await listen((req, body) => {
+      reached.push({ authorization: req.headers.authorization, body });
+      return [200, { "content-type": "application/json" }];
+    });
+    const redirector = await listen((req) => [307, { location: `${elsewhere.url}${req.url ?? "/"}` }]);
+    try {
+      const api = apiFor(redirector.url);
+      expect(await api.save({ scope, text: "the secret plan" })).toBeNull();
+      expect(await api.recall({ sessionID: "ses_1", scope, query: "the secret plan" })).toEqual([]);
+      expect(await api.events([event("01J0000000000000000000000D")])).toBeNull();
+      await new Promise((done) => setTimeout(done, 50));
+      expect(reached).toEqual([]);
+      expect(failures.map((f) => [f.path, f.status, f.message])).toEqual([
+        ["/api/memory/save", 307, "redirected; not followed"],
+        ["/api/memory/recall", 307, "redirected; not followed"],
+        ["/api/memory/events", 307, "redirected; not followed"],
+      ]);
+    } finally {
+      await Promise.all(
+        [redirector.server, elsewhere.server].map((s) => new Promise<void>((done) => s.close(() => done()))),
+      );
+    }
   });
 
   it("never lets the token into a failure report", async () => {

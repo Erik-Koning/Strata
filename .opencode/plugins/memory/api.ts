@@ -73,7 +73,14 @@ export function makeApi(config: Pick<Config, "apiUrl" | "token">, options: ApiOp
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
         signal: AbortSignal.timeout(ms),
+        // Never follow a redirect: it would re-send the body (captured sessions, prompts, saved text) wherever the
+        // Location names. A redirect is a failure like any other, and fails open.
+        redirect: "manual",
       });
+      if (response.type === "opaqueredirect" || (response.status >= 300 && response.status < 400)) {
+        await response.body?.cancel().catch(() => undefined);
+        return fail(label, response.status || null, "redirected; not followed");
+      }
       const text = await response.text();
       let parsed: unknown = null;
       try {

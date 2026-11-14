@@ -59,7 +59,10 @@ export function makeServer(env: Env = process.env): Plugin {
     const log = makeLog(input.client);
     const config = loadConfig(env, input.worktree || input.directory, options ?? {});
     if (!config) {
-      log("info", "MEMORY_API_URL or MEMORY_API_TOKEN isn't set; Strata stays off");
+      log(
+        "info",
+        "MEMORY_API_URL or MEMORY_API_TOKEN isn't set, or the address isn't https (or http to this machine); Strata stays off",
+      );
       return {};
     }
     const api = makeApi(config, {
