@@ -1,15 +1,14 @@
-// Keep and Archive on the memories page (setStatus) against MongoDB, on a database of its own on MONGODB_URI's server,
-// dropped afterwards: each writes one audit entry naming the memory, who did it, and the status it had and has now;
-// archiving what is already archived writes nothing; someone else's memory changes nothing and writes nothing. A person
-// is kept in the audit by their id and the label "you", never their display name, whatever label a caller passes.
-// Only the moves the page offers go through: a superseded memory, a candidate archived or any other status is refused.
-import { randomBytes } from "node:crypto";
+// Keep and Archive on the memories page (setStatus) against MongoDB, on the run's database (test/run-database.ts),
+// emptied before and after: each writes one audit entry naming the memory, who did it, and the status it had and has
+// now; archiving what is already archived writes nothing; someone else's memory changes nothing and writes nothing. A
+// person is kept in the audit by their id and the label "you", never their display name, whatever label a caller
+// passes. Only the moves the page offers go through: a superseded memory, a candidate archived or any other status is
+// refused.
 import { ObjectId } from "mongodb";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { emptyDatabase, runDatabaseUri } from "./run-database.ts";
 
-const name = `am_auditstatus_${process.env.A6G_NAMESPACE?.replace(/[^a-z0-9]/gi, "_") ?? randomBytes(4).toString("hex")}`;
-const base = process.env.MONGODB_URI ?? "mongodb://localhost:9317/?directConnection=true";
-process.env.MONGODB_URI = base.replace(/\/([^/?]*)(\?|$)/, `/${name}$2`);
+process.env.MONGODB_URI = runDatabaseUri();
 process.env.MEMORY_AI_PROVIDER = "stub";
 
 const { addMemory } = await import("../server/memory/store.ts");
@@ -42,13 +41,14 @@ const add = async (text: string, status: MemoryDoc["status"]) => {
 };
 
 beforeAll(async () => {
+  await emptyDatabase(db());
   await ensureIndexes({ wait: false });
 });
 beforeEach(async () => {
   await Promise.all([memories().deleteMany({}), audits().deleteMany({})]);
 });
 afterAll(async () => {
-  await db().dropDatabase();
+  await emptyDatabase(db());
   await closeMongo();
 });
 

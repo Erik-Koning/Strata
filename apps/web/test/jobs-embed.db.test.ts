@@ -1,11 +1,9 @@
-// The embed stage against MongoDB, with the stub provider, on a database of its own on MONGODB_URI's server, dropped
-// afterwards: a memory without an embedding, or with one from another model, gets the current one; nothing else moves.
-import { randomBytes } from "node:crypto";
+// The embed stage against MongoDB, with the stub provider, on the run's database (test/run-database.ts), emptied before
+// and after: a memory without an embedding, or with one from another model, gets the current one; nothing else moves.
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { emptyDatabase, runDatabaseUri } from "./run-database.ts";
 
-const name = `am_embed_${process.env.A6G_NAMESPACE?.replace(/[^a-z0-9]/gi, "_") ?? randomBytes(4).toString("hex")}`;
-const base = process.env.MONGODB_URI ?? "mongodb://localhost:9317/?directConnection=true";
-process.env.MONGODB_URI = base.replace(/\/([^/?]*)(\?|$)/, `/${name}$2`);
+process.env.MONGODB_URI = runDatabaseUri();
 process.env.MEMORY_AI_PROVIDER = "stub";
 
 const { embedStage } = await import("../server/jobs/embed.ts");
@@ -40,13 +38,14 @@ const runId = new ObjectId();
 const embed = (limit = 500) => embedStage.run({ runId, limit });
 
 beforeAll(async () => {
+  await emptyDatabase(db());
   await ensureIndexes({ wait: false });
 });
 beforeEach(async () => {
   await memories().deleteMany({});
 });
 afterAll(async () => {
-  await db().dropDatabase();
+  await emptyDatabase(db());
   await closeMongo();
 });
 

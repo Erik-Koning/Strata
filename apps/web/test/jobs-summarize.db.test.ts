@@ -1,13 +1,11 @@
-// The summarize stage against MongoDB, with the stub provider (extractive summaries), on a database of its own on
-// MONGODB_URI's server, dropped afterwards: a session with enough new conversation gets one rollup naming what it came
-// from, a short one waits until it's quiet, what a compaction covered isn't rolled up again, forgetting reaches the
-// rollup, and running twice changes nothing.
-import { randomBytes } from "node:crypto";
+// The summarize stage against MongoDB, with the stub provider (extractive summaries), on the run's database
+// (test/run-database.ts), emptied before and after: a session with enough new conversation gets one rollup naming what
+// it came from, a short one waits until it's quiet, what a compaction covered isn't rolled up again, forgetting reaches
+// the rollup, and running twice changes nothing.
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { emptyDatabase, runDatabaseUri } from "./run-database.ts";
 
-const name = `am_summ_${process.env.A6G_NAMESPACE?.replace(/[^a-z0-9]/gi, "_") ?? randomBytes(4).toString("hex")}`;
-const base = process.env.MONGODB_URI ?? "mongodb://localhost:9317/?directConnection=true";
-process.env.MONGODB_URI = base.replace(/\/([^/?]*)(\?|$)/, `/${name}$2`);
+process.env.MONGODB_URI = runDatabaseUri();
 process.env.MEMORY_AI_PROVIDER = "stub";
 
 const { summarizeStage, ENOUGH, ENOUGH_WHEN_QUIET } = await import("../server/jobs/summarize.ts");
@@ -47,6 +45,7 @@ const runId = new ObjectId();
 const summarize = (limit = 500) => summarizeStage.run({ runId, limit });
 
 beforeAll(async () => {
+  await emptyDatabase(db());
   await ensureIndexes({ wait: false });
 });
 beforeEach(async () => {
@@ -58,7 +57,7 @@ beforeEach(async () => {
   ]);
 });
 afterAll(async () => {
-  await db().dropDatabase();
+  await emptyDatabase(db());
   await closeMongo();
 });
 

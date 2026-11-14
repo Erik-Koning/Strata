@@ -1,16 +1,18 @@
-// pnpm db:teardown's bounds, against MongoDB, on a database of its own on MONGODB_URI's server, dropped afterwards:
-// the script runs as it does for the harness (node scripts/db-teardown.ts) and removes one namespace's accounts and
-// every record of theirs, and nothing else: not another namespace (even one whose name starts the same), not a person's
-// account, not the seed namespace (refused, in any case), and nothing at all when no namespace is set.
+// pnpm db:teardown's bounds, against MongoDB, on a database of its own beside the run's (test/run-database.ts), without
+// the app's indexes, emptied before each test and dropped afterwards: the script runs as it does for the harness (node
+// scripts/db-teardown.ts) and removes one namespace's accounts and every record of theirs, and nothing else: not
+// another namespace (even one whose name starts the same), not a person's account, not the seed namespace (refused, in
+// any case), and nothing at all when no namespace is set.
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { emptyDatabase, runDatabaseUri } from "./run-database.ts";
 
-const name = `am_teardown_${process.env.A6G_NAMESPACE?.replace(/[^a-z0-9]/gi, "_") ?? randomBytes(4).toString("hex")}`;
-const base = process.env.MONGODB_URI ?? "mongodb://localhost:9317/?directConnection=true";
-process.env.MONGODB_URI = base.replace(/\/([^/?]*)(\?|$)/, `/${name}$2`);
+// Its records are bare (no event id), so not the run's database, whose indexes the other files made. It's emptied
+// rather than dropped between tests: a dropped database keeps its files open in mongod for minutes (run-database.ts).
+process.env.MONGODB_URI = runDatabaseUri().replace(/\/([^/?]*)(\?|$)/, "/$1_teardown$2");
 process.env.MEMORY_AI_PROVIDER = "stub";
 
 const { db, closeMongo } = await import("../server/db.ts");
@@ -86,7 +88,7 @@ const whole = { user: 1, session: 1, account: 1, memories: 1, memory_events: 1, 
 
 let ids: Record<"run" | "runOther" | "longer" | "other" | "seed" | "person", string>;
 beforeEach(async () => {
-  await db().dropDatabase();
+  await emptyDatabase(db());
   ids = {
     run: await account("e2e-member@strata.test"),
     runOther: await account("e2e-admin@strata.test"),

@@ -1,18 +1,16 @@
 // What the memories page's server actions may do to another person's memory: nothing. changeStatus (Keep, Archive,
 // Restore) and previewForget take a memory id from the browser and reach setStatus and forgetDryRun with the signed-in
 // person's id; the only thing that stops one person keeping or archiving another's memory by its id is the
-// `scope.user` filter in each. This proves that filter, against MongoDB on a database of its own on MONGODB_URI's
-// server, dropped afterwards: for another person's id, setStatus returns false and the record is byte-for-byte as it
+// `scope.user` filter in each. This proves that filter, against MongoDB on the run's database (test/run-database.ts),
+// emptied before and after: for another person's id, setStatus returns false and the record is byte-for-byte as it
 // was, nothing is audited, and the actor a caller passes grants nothing; a dry run lists nothing and gives no token;
 // a token of one's own forgets nobody else's ids, and nobody else's token is spent. The same calls by the owner go
 // through, so the ids and the moves are the right ones. Drop the filter and this file fails.
-import { randomBytes } from "node:crypto";
 import { ObjectId } from "mongodb";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { emptyDatabase, runDatabaseUri } from "./run-database.ts";
 
-const name = `am_statusscope_${process.env.A6G_NAMESPACE?.replace(/[^a-z0-9]/gi, "_") ?? randomBytes(4).toString("hex")}`;
-const base = process.env.MONGODB_URI ?? "mongodb://localhost:9317/?directConnection=true";
-process.env.MONGODB_URI = base.replace(/\/([^/?]*)(\?|$)/, `/${name}$2`);
+process.env.MONGODB_URI = runDatabaseUri();
 process.env.MEMORY_AI_PROVIDER = "stub";
 
 const { addMemory } = await import("../server/memory/store.ts");
@@ -43,13 +41,14 @@ const add = async (owner: typeof lin, text: string, status: MemoryDoc["status"])
 const doc = (id: string) => memories().findOne({ _id: new ObjectId(id) });
 
 beforeAll(async () => {
+  await emptyDatabase(db());
   await ensureIndexes({ wait: false });
 });
 beforeEach(async () => {
   await Promise.all([memories().deleteMany({}), audits().deleteMany({}), forgetConfirms().deleteMany({})]);
 });
 afterAll(async () => {
-  await db().dropDatabase();
+  await emptyDatabase(db());
   await closeMongo();
 });
 
