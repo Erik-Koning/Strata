@@ -1,8 +1,8 @@
 // Stage four, summarize: a rollup of a session's conversation that no summary covers yet, once there's enough of it.
 // A session qualifies with 12 new prompts and replies, or with 4 once it has been quiet for 30 minutes; a compaction's
 // summary (server/memory/compress.ts) covers what came before it, so only what's new since is rolled up here.
-// Each rollup goes in memory_summaries with its `sourceIds`: the events it was made from and the memories those events
-// made, so forgetting any of them removes the summary too. It's audited (`memory.summarize`).
+// Each rollup goes in memory_summaries with its `sourceIds`: the events it was made from and the memories the session
+// made or repeated, so forgetting any of them removes the summary too. It's audited (`memory.summarize`).
 //
 // Its events are marked `summarizedAt`; the summary's `sourceKey` (a hash of them) makes it once even when a run dies
 // between writing it and marking them. Running twice changes nothing.
@@ -92,9 +92,25 @@ export const summarizeStage: Stage = {
       // Too little left once the covered events are out: marked, and nothing made.
       const summary = batch.length >= ENOUGH_WHEN_QUIET && messages.length ? await ai.summarize(messages) : null;
       if (summary) {
+        // Every memory this conversation said: made from these events, made earlier in the session (a later batch
+        // repeating it folds into that one), or made elsewhere and seen again here (`alsoSeenIn`). So forgetting it
+        // reaches this summary too. A memory the session didn't repeat may be named as well; forget then removes a
+        // summary more, never one fewer.
         const made = (
           await memories()
-            .find({ "scope.user": scope.user, "provenance.eventId": { $in: eventIds } }, { projection: { _id: 1 } })
+            .find(
+              {
+                "scope.org": scope.org,
+                "scope.user": scope.user,
+                "scope.project": scope.project,
+                $or: [
+                  { "provenance.eventId": { $in: eventIds } },
+                  { "provenance.sessionID": session._id.sessionID },
+                  { alsoSeenIn: session._id.sessionID },
+                ],
+              },
+              { projection: { _id: 1 } },
+            )
             .toArray()
         ).map((m) => m._id.toHexString());
         const sourceKey = createHash("sha1").update(eventIds.join("\n")).digest("hex");

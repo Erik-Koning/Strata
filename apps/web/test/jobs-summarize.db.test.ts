@@ -93,8 +93,13 @@ describe("summarize", () => {
     expect(await summarize()).toMatchObject({ processed: ENOUGH, changed: 1 });
     const two = await summaries().find({ sessionID: "s-again" }).toArray();
     expect(two).toHaveLength(2);
-    // No event is in both.
-    expect(new Set(two.flatMap((s) => s.sourceIds)).size).toBe(two.reduce((t, s) => t + s.sourceIds.length, 0));
+    // No event is in both; the memory both stretches said is named by both.
+    const eventIds = (await events().find({ sessionID: "s-again" }).toArray()).map((e) => e.id);
+    const covered = two.map((s) => s.sourceIds.filter((id) => eventIds.includes(id)));
+    expect(new Set(covered.flat()).size).toBe(eventIds.length);
+    expect(covered.flat()).toHaveLength(eventIds.length);
+    const memory = await memories().findOne({ text: "The API returns money in cents." });
+    for (const s of two) expect(s.sourceIds).toContain(memory?._id.toHexString());
   });
 
   it("waits on a short session until it has been quiet for half an hour", async () => {
@@ -155,5 +160,43 @@ describe("summarize", () => {
     });
     expect(result.summaries).toBe(1);
     expect(await summaries().countDocuments({ sessionID: "s-forget" })).toBe(0);
+  });
+
+  it("is removed when the memory was first made in another session that this one repeated", async () => {
+    // Session A says it once (too little to summarize); session B says the same words and goes on long enough.
+    await session("s-first", 1);
+    const memory = await memories().findOne({ text: "The API returns money in cents." });
+    expect(memory?.status).toBe("active");
+    await session("s-repeat", ENOUGH);
+    expect(await memories().countDocuments({})).toBe(1);
+    expect((await memories().findOne({ _id: memory?._id }))?.alsoSeenIn).toEqual(["s-repeat"]);
+    expect(await summarize()).toMatchObject({ changed: 1 });
+    expect((await summaries().findOne({ sessionID: "s-repeat" }))?.summary).toContain("money in cents");
+
+    const result = await forget({
+      actor: { kind: "user", id: "lin", label: "Lin" },
+      owner: { org: "default", user: "lin" },
+      ids: [memory?._id.toHexString() ?? ""],
+      dryRun: false,
+    });
+    expect(result.summaries).toBe(1);
+    expect(await summaries().countDocuments({ summary: /money in cents/ })).toBe(0);
+  });
+
+  it("is removed when a later stretch of the same session repeated a memory an earlier one made", async () => {
+    await session("s-batches", ENOUGH);
+    await summarize();
+    await session("s-batches", ENOUGH);
+    await summarize();
+    expect(await summaries().countDocuments({ sessionID: "s-batches" })).toBe(2);
+    const memory = await memories().findOne({ text: "The API returns money in cents." });
+    const result = await forget({
+      actor: { kind: "user", id: "lin", label: "Lin" },
+      owner: { org: "default", user: "lin" },
+      ids: [memory?._id.toHexString() ?? ""],
+      dryRun: false,
+    });
+    expect(result.summaries).toBe(2);
+    expect(await summaries().countDocuments({ summary: /money in cents/ })).toBe(0);
   });
 });

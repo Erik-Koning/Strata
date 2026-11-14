@@ -74,7 +74,9 @@ log.
 
 - **Summarize** (`jobs/summarize.ts`): a session's prompts and replies that no summary covers yet (`summarizedAt`),
   once extract has read them, are rolled up when there are 12, or 4 after 30 quiet minutes, up to 200 a summary.
-  `sourceIds` names the events and the memories they made, so forgetting either removes the summary. A compaction
+  `sourceIds` names the events and every memory the session made or repeated (its `provenance.sessionID`, or the
+  session in `alsoSeenIn`), so forgetting any of them removes the summary, even when the words first became a memory
+  in another session or an earlier stretch of this one. A compaction
   marks the events it covered, so they aren't rolled up again; `sourceKey` (a hash of the events) makes one summary
   even when a run dies before marking them. Audited as `memory.summarize`.
 - **Score** (`jobs/score.ts`): each live memory's trust and confidence from plain rules, never its text or status.
