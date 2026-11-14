@@ -1,7 +1,7 @@
 // Journey 3: the pipeline that turns events into trusted memory. The scheduled jobs aren't built yet; this file holds
 // their specs as they're written. What's here is the first step as it works today: an event batch is stored once
 // (a retried batch adds nothing), and only what the user said in their own turn becomes active.
-import { forgetListed, frozenOf, MemoryApi, makeKey, memoryRow, revokeKeys } from "../fixtures/app.ts";
+import { forgetExactly, frozenOf, MemoryApi, makeKey, memoryRow, revokeKeys } from "../fixtures/app.ts";
 import { named, PROJECT } from "../fixtures/namespace.ts";
 import { expect, test } from "../fixtures/test.ts";
 import { stateFile } from "../fixtures/users.ts";
@@ -16,6 +16,7 @@ test("a session's events are stored once, and what the user said to remember is 
   const api = new MemoryApi(request, await makeKey(page, KEY));
   const run = named(`j3-${Date.now().toString(36)}`);
   const text = `We decided that the ${run} worker runs nightly.`;
+  const said = `Always run the ${run} worker before a release.`;
   const batch = [
     {
       id: `${run}-prompt`,
@@ -30,7 +31,7 @@ test("a session's events are stored once, and what the user said to remember is 
       sessionID: run,
       scope: { project: PROJECT },
       kind: "assistant",
-      payload: { role: "assistant", text: `Always run the ${run} worker before a release.` },
+      payload: { role: "assistant", text: said },
       ts: "2026-11-14T10:00:05Z",
     },
   ];
@@ -54,17 +55,22 @@ test("a session's events are stored once, and what the user said to remember is 
     await expect(row.getByText(`prompt · ${run.slice(0, 8)}`)).toBeVisible();
 
     // The assistant's words are only a candidate: not in the frozen block, waiting for a yes.
-    expect(active.map((m) => m.text)).not.toContain(`Always run the ${run} worker before a release.`);
-    const candidate = memoryRow(page, `Always run the ${run} worker before a release.`);
+    expect(active.map((m) => m.text)).not.toContain(said);
+    const candidate = memoryRow(page, said);
     await expect(candidate).toBeVisible();
     await expect(candidate.getByText("Candidate", { exact: true })).toBeVisible();
     await expect(candidate.getByRole("button", { name: "Keep" })).toBeVisible();
     // Exactly the two, and nothing else with the run's name.
     await expect(page.getByRole("listitem").filter({ hasText: run })).toHaveCount(2);
   } finally {
-    // What this test made goes: the memories by a query of the run's own name (and with them their events), then the key.
-    const gone = await forgetListed(api, { project: PROJECT }, { query: run });
-    expect(gone.status(), await gone.text()).toBe(200);
+    // What this test made goes: the two memories by their exact text (a text search on the run's name would split it at
+    // its hyphens and match another run's memories too), and with them their events; then the key.
+    const gone = await forgetExactly(api, { project: PROJECT }, [text, said]);
+    // The batch stored both events or neither, so whatever the cleanup found, it found the two and only the two.
+    if (gone) {
+      expect(gone.status(), await gone.text()).toBe(200);
+      expect(((await gone.json()) as { memories: number }).memories).toBe(2);
+    }
     await revokeKeys(page, KEY);
   }
 });

@@ -153,6 +153,31 @@ export async function forgetListed(
   return api.post("forget", { scope, ids: listed.ids, ...(listed.confirm ? { confirm: listed.confirm } : {}) });
 }
 
+// Forgets exactly the memories whose text is one of `texts`, and nothing else. A query to `forget` is a MongoDB text
+// search, which splits at hyphens and ORs the words: a run's name like `b12-j3-x` would match every memory sharing the
+// namespace word. A quoted phrase matches the whole text instead, so each text's dry run lists its own memory alone; the
+// ids it lists are then forgotten in one confirmed step. Fails if a phrase listed more than one memory, since the
+// cleanup would then take something the spec didn't make. Returns the forget's response, or null when nothing was listed.
+export async function forgetExactly(
+  api: MemoryApi,
+  scope: { project: string },
+  texts: string[],
+): Promise<APIResponse | null> {
+  const ids: string[] = [];
+  for (const text of texts) {
+    const preview = await api.post("forget", { scope, query: `"${text.replace(/"/g, "")}"`, dryRun: true });
+    expect(preview.status(), await preview.text()).toBe(200);
+    const listed = (await preview.json()) as { ids: string[] };
+    expect(
+      listed.ids.length,
+      `the phrase ${JSON.stringify(text)} matched ${listed.ids.length} memories`,
+    ).toBeLessThanOrEqual(1);
+    ids.push(...listed.ids);
+  }
+  if (!ids.length) return null;
+  return forgetListed(api, scope, { ids });
+}
+
 export interface Hit {
   _id: string;
   kind: string;
