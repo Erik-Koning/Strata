@@ -118,9 +118,13 @@ export default async function ConnectPage() {
                       ? "Idle"
                       : "Waiting for first use";
                 return (
-                  <li key={k._id.toHexString()} className={`px-5 py-4 ${k.revokedAt ? "opacity-60" : ""}`}>
+                  <li key={k._id.toHexString()} className="px-5 py-4">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="min-w-0 flex-1 truncate font-medium text-[14.5px]">{k.name}</span>
+                      <span
+                        className={`min-w-0 flex-1 truncate font-medium text-[14.5px] ${k.revokedAt ? "text-ink-3 line-through decoration-1" : ""}`}
+                      >
+                        {k.name}
+                      </span>
                       <span
                         className={`chip ${isLive ? "status-active" : k.revokedAt ? "status-archived" : "status-candidate"}`}
                       >
