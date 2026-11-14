@@ -18,9 +18,10 @@
 #   .a6g/run/opencode/config/opencode/opencode.json  the only provider: "stub" at 127.0.0.1:9318, model stub/stub-1
 #   .a6g/run/opencode/stub/requests.jsonl           every request the stub provider received (its record)
 #
-# opencode starts from an empty environment (env -i) with an allowlist: PATH, the terminal's settings, the directories
-# above, the OPENCODE_DISABLE_* flags, and MEMORY_*. Nothing else from the caller's shell reaches it, so no provider key
-# the caller holds can be used, and no OPENCODE_* setting can point it at other directories.
+# opencode starts from an emptied environment with an allowlist: PATH, the terminal's settings, the directories above,
+# the OPENCODE_DISABLE_* flags, and MEMORY_*. Nothing else from the caller's shell reaches it, so no provider key the
+# caller holds can be used, and no OPENCODE_* setting can point it at other directories. The emptying is done in the
+# shell itself (unset, export, exec), not with `env -i`, which would put every value on a command line.
 #
 # The plugin reads MEMORY_API_URL and MEMORY_API_TOKEN from the environment. Both come from the team's app.env
 # (.a6g/run/env/app.env in the team's checkout; A6G_APP_ENV names another file), unless already set in the caller's
@@ -215,26 +216,35 @@ trap stop_stub EXIT INT TERM
 # Nothing else from the caller's shell gets through: no provider key, no OPENCODE_* setting that could point it
 # elsewhere. No auto-update, no default plugins (they'd be fetched from npm and want accounts), no models.dev fetch
 # (the binary carries its snapshot), no LSP downloads.
-sandbox_env=(
-  "PATH=$PATH"
-  "HOME=$RUN/home"
-  "TMPDIR=$RUN/tmp"
-  "XDG_DATA_HOME=$RUN/data" "XDG_CONFIG_HOME=$RUN/config" "XDG_STATE_HOME=$RUN/state" "XDG_CACHE_HOME=$RUN/cache"
-  "OPENCODE_TEST_HOME=$RUN/home"
-  "OPENCODE_TEST_MANAGED_CONFIG_DIR=$RUN/managed"
-  OPENCODE_DISABLE_CLAUDE_CODE=1 OPENCODE_DISABLE_EXTERNAL_SKILLS=1
-  OPENCODE_DISABLE_AUTOUPDATE=1 OPENCODE_DISABLE_DEFAULT_PLUGINS=1 OPENCODE_DISABLE_MODELS_FETCH=1
-  OPENCODE_DISABLE_LSP_DOWNLOAD=1 OPENCODE_DISABLE_TERMINAL_TITLE=1 DO_NOT_TRACK=1
+# The allowlist is applied in a subshell: every other exported name is unset, the sandbox's own values exported, and
+# opencode exec'd. Nothing goes through `env`, so no value (the token above all) is ever on a command line, where any
+# account on this machine could read it with ps.
+allow=(
+  PATH HOME TMPDIR XDG_DATA_HOME XDG_CONFIG_HOME XDG_STATE_HOME XDG_CACHE_HOME
+  OPENCODE_TEST_HOME OPENCODE_TEST_MANAGED_CONFIG_DIR
+  OPENCODE_DISABLE_CLAUDE_CODE OPENCODE_DISABLE_EXTERNAL_SKILLS OPENCODE_DISABLE_AUTOUPDATE
+  OPENCODE_DISABLE_DEFAULT_PLUGINS OPENCODE_DISABLE_MODELS_FETCH OPENCODE_DISABLE_LSP_DOWNLOAD
+  OPENCODE_DISABLE_TERMINAL_TITLE DO_NOT_TRACK
+  # The terminal's own settings, the plugin's settings, and two debugging flags: passed only when the caller set them.
+  TERM COLORTERM LANG LC_ALL LC_CTYPE NO_COLOR FORCE_COLOR CI USER LOGNAME SHELL
+  MEMORY_API_URL MEMORY_API_TOKEN MEMORY_PROJECT MEMORY_HOME OPENCODE_LOG_LEVEL OPENCODE_PRINT_LOGS
 )
-# The terminal's own settings, the plugin's settings, and two debugging flags: passed only when the caller set them.
-for name in TERM COLORTERM LANG LC_ALL LC_CTYPE NO_COLOR FORCE_COLOR CI USER LOGNAME SHELL \
-  MEMORY_API_URL MEMORY_API_TOKEN MEMORY_PROJECT MEMORY_HOME OPENCODE_LOG_LEVEL OPENCODE_PRINT_LOGS; do
-  if [ -n "${!name:-}" ]; then
-    sandbox_env+=("$name=${!name}")
-  fi
-done
 set +e
-env -i "${sandbox_env[@]}" "$BIN" "$@"
+(
+  for name in $(compgen -e); do
+    case " ${allow[*]} " in
+    *" $name "*) ;;
+    *) unset "$name" 2>/dev/null || true ;; # a readonly export (SHELLOPTS, say) stays; it names no secret
+    esac
+  done
+  export HOME="$RUN/home" TMPDIR="$RUN/tmp"
+  export XDG_DATA_HOME="$RUN/data" XDG_CONFIG_HOME="$RUN/config" XDG_STATE_HOME="$RUN/state" XDG_CACHE_HOME="$RUN/cache"
+  export OPENCODE_TEST_HOME="$RUN/home" OPENCODE_TEST_MANAGED_CONFIG_DIR="$RUN/managed"
+  export OPENCODE_DISABLE_CLAUDE_CODE=1 OPENCODE_DISABLE_EXTERNAL_SKILLS=1
+  export OPENCODE_DISABLE_AUTOUPDATE=1 OPENCODE_DISABLE_DEFAULT_PLUGINS=1 OPENCODE_DISABLE_MODELS_FETCH=1
+  export OPENCODE_DISABLE_LSP_DOWNLOAD=1 OPENCODE_DISABLE_TERMINAL_TITLE=1 DO_NOT_TRACK=1
+  exec "$BIN" "$@"
+)
 status=$?
 set -e
 exit $status

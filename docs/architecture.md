@@ -210,7 +210,7 @@ What each hook means for the cache rules, as OpenCode's code calls it:
   `context.ask({ permission: "memory_save" | "memory_forget", … })` first, as the Claude Code client's MCP permission
   prompt does. In 1.19.5, `Permission.ask` checks the agent's rules (the last match wins): the built-in agents start
   from `"*": "allow"`, so the prompt comes from `.opencode/opencode.json`'s `permission: { memory_save: "ask",
-  memory_forget: "ask" }`, merged last. A refusal rejects with `PermissionRejectedError`; the tool lets it through, so
+memory_forget: "ask" }`, merged last. A refusal rejects with `PermissionRejectedError`; the tool lets it through, so
   no request goes out and OpenCode stops the turn as it does for any refused tool. Search and forget's dry run list
   memories one per line inside `<memories>`, whitespace collapsed and cut at 600 characters as `render.ts` does, and
   say the lines are data, so a stored memory can't forge a line (and steer a forget to other ids).
@@ -264,7 +264,7 @@ operator's own.
 `scripts/oc-sandbox.sh <opencode arguments>` runs a real `opencode` with this repository's plugin loaded, against the
 team's app and a stub model provider, with every file OpenCode keeps or reads under `.a6g/run/opencode/` in the current
 worktree (git ignores it). It never reads the operator's own OpenCode data, config, sessions, provider keys, global
-Claude Code instructions or skills. `opencode` starts from an empty environment (`env -i`) with an allowlist: the four
+Claude Code instructions or skills. `opencode` starts from an emptied environment with an allowlist (the script unsets every other exported name, exports the allowlist and execs `opencode`; never `env -i`, which would put the token on a command line that `ps` shows to every local account): the four
 XDG homes (`XDG_DATA_HOME`, `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME`) under `.a6g/run/opencode/`; `HOME`
 and `OPENCODE_TEST_HOME` at `.a6g/run/opencode/home` (opencode 1.19.5 also reads `~/.opencode` as a config directory,
 `~/.claude/CLAUDE.md` into every system prompt, `~/.claude/skills`, `~/.agents/skills` and `~/.gitconfig`, all relative

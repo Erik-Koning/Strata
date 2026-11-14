@@ -4,7 +4,7 @@
 // and OpenCode settings never reach it, the token reaches it only in its environment, and only this repository's stub
 // is accepted on the stub port.
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -211,5 +211,39 @@ describe("scripts/oc-sandbox.sh", () => {
     expect(fake.env.MEMORY_API_TOKEN).toBeUndefined();
     expect(fake.env.OTHER).toBeUndefined();
     expect(result.stderr).toContain("no MEMORY_API_TOKEN");
+  });
+
+  test("passes the token in the environment only: never through env, never on any command line", async () => {
+    // A fake `env` first on PATH: were the script to hand opencode its environment through `env NAME=value …`, the
+    // token would sit on env's argv, readable with ps by any local account. This one records that it was called,
+    // with what, and refuses. The fake opencode also reports every command line in its process group as it runs.
+    const trap = join(dir, "env-trap");
+    mkdirSync(trap, { recursive: true });
+    const envCalls = join(dir, "env-calls.txt");
+    writeFileSync(join(trap, "env"), `#!/bin/sh\nprintf '%s\\n' "$@" >>'${envCalls}'\nexit 97\n`);
+    chmodSync(join(trap, "env"), 0o755);
+    const psBin = join(dir, "opencode-ps");
+    writeFileSync(
+      psBin,
+      `#!/bin/sh\nps -o args= -g "$(ps -o pgid= -p $$ | tr -d ' ')" >'${join(dir, "ps.txt")}' 2>/dev/null\n` +
+        `exec node -e 'process.stdout.write(JSON.stringify({ env: process.env, argv: process.argv.slice(1) }))' -- "$@"\n`,
+    );
+    chmodSync(psBin, 0o755);
+
+    const port = await freePort();
+    const result = runSandbox(port, ["run", "hello"], {
+      PATH: `${trap}:${process.env.PATH ?? ""}`,
+      OC_SANDBOX_BIN: psBin,
+    });
+    expect(result.status, result.stderr).toBe(0);
+    const fake = JSON.parse(result.stdout) as FakeRun;
+    expect(fake.argv).toEqual(["run", "hello"]);
+    expect(fake.env.MEMORY_API_TOKEN).toBe(TOKEN);
+    expect(fake.env.OPENAI_API_KEY).toBeUndefined();
+    expect(existsSync(envCalls), "env was called").toBe(false);
+    const commandLines = readFileSync(join(dir, "ps.txt"), "utf8");
+    expect(commandLines).toContain("oc-sandbox.sh");
+    expect(commandLines).not.toContain(TOKEN);
+    expect(result.stderr).not.toContain(TOKEN);
   });
 });
