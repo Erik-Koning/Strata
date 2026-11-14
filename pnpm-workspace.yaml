@@ -9,3 +9,6 @@ allowBuilds:
   msgpackr-extract: false
 minimumReleaseAgeExclude:
   - lucide-react@1.73.0
+overrides:
+  "toml@<5.0.1": 5.0.1
+  "zod@<4.6.6": 4.6.7

@@ -19,6 +19,11 @@ export interface EventDoc {
   // Set while extract is reading it, so the inline extract and the runner never read the same event at once; a claim
   // older than a few minutes (a crash mid-read) lapses and the event is read again.
   claimedAt?: Date | null;
+  // Times extract failed on it; after a few it's marked read with `extractFailedAt` and left (jobs/extract.ts).
+  extractAttempts?: number;
+  extractFailedAt?: Date | null;
+  // Set once a summary covers it (the summarize stage, or a compaction), so a session is rolled up once.
+  summarizedAt?: Date | null;
 }
 
 export interface MemoryDoc {
@@ -29,6 +34,10 @@ export interface MemoryDoc {
   // The text, lower-cased with its spacing and end stops dropped, hashed: the same memory said twice is kept once.
   textKey: string;
   embedding: number[];
+  // The model the embedding came from (`stub/256`); missing or another one, the embed stage embeds it again.
+  embeddingModel?: string | null;
+  // The model whose embedding the dedupe stage last compared, so it compares each memory once per model.
+  dedupedModel?: string | null;
   provenance: {
     sessionID: string | null;
     messageID: string | null;
@@ -38,10 +47,18 @@ export interface MemoryDoc {
   trust: TrustLevel;
   confidence: number;
   status: MemoryStatus;
+  // On a superseded memory, the one kept in its place (the dedupe stage); null otherwise.
   supersedes: ObjectId | null;
+  // Other sessions that said it again in the same words (addMemory), newest last, at most 20: evidence for score.
+  alsoSeenIn?: string[];
+  // When it was last made, said again, kept or changed: what score's recency and policy's expiry count from.
   createdAt: Date;
   updatedAt: Date;
+  // When policy archives it, from its kind and trust (jobs/policy.ts); null until policy has seen it.
   expiresAt: Date | null;
+  // When score and policy last looked at it: each looks again once it changes (updatedAt, or trust for policy).
+  scoredAt?: Date | null;
+  policyAt?: Date | null;
 }
 
 export interface SummaryDoc {
@@ -51,6 +68,10 @@ export interface SummaryDoc {
   summary: string;
   // The events, and the memories, a summary was made from: forgetting any of them removes the summary too.
   sourceIds: string[];
+  // How it was made: at a compaction, or by the summarize stage from a session's new events.
+  source?: "compaction" | "job";
+  // The summarize stage's: a hash of the events it covers, so a run that crashed before marking them makes it once.
+  sourceKey?: string;
   createdAt: Date;
 }
 
@@ -62,6 +83,9 @@ export interface AuditDoc {
     | "memory.forget"
     | "memory.compress"
     | "memory.promote"
+    | "memory.supersede"
+    | "memory.summarize"
+    | "memory.archive"
     | "key.create"
     | "key.revoke"
     | "job.run";
@@ -93,6 +117,8 @@ export interface JobRunDoc {
   status: "running" | "ok" | "failed";
   stages: Partial<Record<JobStage, StageReport>>;
   errors: { stage: JobStage; message: string }[];
+  // Set on a run that died while running: the next run found it still marked running and closed it.
+  abandoned?: boolean;
 }
 
 // The runner's lock: one document, held until `until` (a lease, so a run that died doesn't hold it forever).

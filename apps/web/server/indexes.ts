@@ -36,6 +36,8 @@ export async function ensureIndexes({
     events().createIndex({ "scope.user": 1, receivedAt: -1 }, { name: "by_user_recent" }),
     // The extract stage's cursor: events not read yet, oldest first.
     events().createIndex({ processedAt: 1, receivedAt: 1 }, { name: "unprocessed" }),
+    // The summarize stage's: events no summary covers yet.
+    events().createIndex({ summarizedAt: 1, kind: 1, receivedAt: 1 }, { name: "unsummarized" }),
     memories().createIndex(
       { "scope.org": 1, "scope.user": 1, "scope.project": 1, status: 1, _id: 1 },
       { name: "by_scope" },
@@ -46,6 +48,9 @@ export async function ensureIndexes({
       { name: "by_text_key" },
     ),
     memories().createIndex({ "provenance.eventId": 1 }, { name: "by_event", sparse: true }),
+    // Score's evidence: the memories dedupe superseded with each one. Policy's: what's past its expiry.
+    memories().createIndex({ supersedes: 1 }, { name: "by_supersedes", sparse: true }),
+    memories().createIndex({ status: 1, expiresAt: 1 }, { name: "by_expiry" }),
     summaries().createIndex({ sessionID: 1 }, { name: "by_session" }),
     summaries().createIndex({ sourceIds: 1 }, { name: "by_source" }),
     audits().createIndex({ ts: -1 }, { name: "recent" }),

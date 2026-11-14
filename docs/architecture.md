@@ -55,8 +55,25 @@ policy), one file each, under a lock, recording each run in `job_runs` and what 
 development `instrumentation.ts` runs it every `JOBS_INTERVAL_MS` (30 s; 0 turns it off); in production the host's
 cron calls the route. Extract runs inline on ingest too (the same function), so the stage only picks up what that missed.
 
-Still to build, in the brief's order: dedupe beyond identical text and real embeddings (#15), summarize, score and
-policy (#16), which fill the runner's placeholder stages, and the real AI providers behind `server/ai/provider.ts`.
+Each stage reads at most 500 documents a run (the lock's 10-minute lease isn't renewed, so runs stay short), and a
+stage that fails is recorded with a fixed message (`The embed stage failed; …`); what it threw goes only to the server
+log.
+
+- **Dedupe** (`jobs/dedupe.ts`): each live memory, oldest first, against the older candidate and active memories of
+  exactly its scope, by the cosine similarity of their embeddings (computed in the app, exactly: the vector index sees
+  new writes a moment late, and a pair it missed would never be compared again). At or above the provider's
+  `duplicateCosine` (0.85 for the stub: a rewording passes, "money in cents" / "money in dollars" doesn't) the newer
+  one is `superseded`, its `supersedes` naming the memory kept, which gains 0.05 confidence (to 0.99 at most). The
+  nearest older active memory is kept; a candidate never takes an active memory's place (an active memory near an older
+  candidate supersedes the candidate), and two candidates are left for a person. Nothing is deleted, provenance stays on
+  both, and each is audited (`memory.supersede`, with the similarity and threshold). `dedupedModel` marks a memory
+  compared, once per embedding model, so a second run changes nothing.
+- **Embed** (`jobs/embed.ts`): every candidate or active memory whose `embeddingModel` (`stub/256`) isn't the current
+  provider's is embedded again, 64 texts a call. `addMemory` embeds as it makes a memory, so this catches a provider
+  change; a memory waiting for it is deduped on the run after.
+
+Still to build: summarize, score and policy (#16), which fill the runner's placeholder stages, and the real AI
+providers behind `server/ai/provider.ts` (each with its own `duplicateCosine`).
 
 ## The Claude Code client, and the cache
 
@@ -74,6 +91,28 @@ The outbox is one file per event under the plugin's data folder, sent in batches
 lock, deletes only what the API acknowledged, and backs off on failure. Proven by `pnpm test:acceptance` (the hooks as
 real processes), and by a real `claude -p` session on 2026-11-14: the block arrived, the prompt and tools were
 captured, `memory_save` worked, and the next session answered from memory.
+
+### Proving the cache
+
+"Cache-read tokens do not drop after turn 2" needs a real provider, so it's a script the operator runs, not a test:
+`pnpm check:cache` (`scripts/check-cache.ts`). In your own shell, with `ANTHROPIC_API_KEY`, `MEMORY_API_URL` and
+`MEMORY_API_TOKEN` set and the app running, it drives one real `claude -p` session for three turns (`--resume` for
+turns 2 and 3) with this repository's plugin loaded (`--installed` uses your installed copy instead, `--model <name>`
+picks the model), and prints each turn's cache-creation and cache-read tokens. It refuses to run without the key or
+with `MEMORY_AI_PROVIDER=stub` (the team's environment), and never prints the key; `--dry-run` shows what it would do.
+
+Before turn 1 it asks `MEMORY_API_URL/api/health` and stops (exit 2) unless the API answers ok: with the API down the
+plugin injects nothing, and a pass would prove nothing. `ANTHROPIC_API_KEY` stays in your shell; it isn't in
+`.env.example` and never goes in a file.
+
+Reading it: **PASS** (exit 0) when turn 3's cache-read tokens are not lower than turn 2's: nothing already sent
+changed. **FAIL** (exit 1): turn 3 re-created what turn 2 read from the cache, or turn 1 wrote the cache and turn 2
+read none of it; either way bytes already sent changed (the frozen block, the tool list or an old message).
+**INCONCLUSIVE** (exit 2, with the reason): turn 1 wrote nothing to the cache and turn 2 read nothing (the
+conversation is below the model's minimum cacheable length, or the provider didn't cache); a turn made more than one
+model call (`num_turns` isn't 1, so its totals could hide a drop); or a turn failed, with what `claude` said. The
+session is real: its prompts are captured in your Strata like any other. For OpenCode, once its plugin exists, the
+same three turns apply, reading the cache-read tokens OpenCode records on each assistant message.
 
 ## The OpenCode plugin
 
@@ -110,7 +149,12 @@ What each hook means for the cache rules, as OpenCode's code calls it:
   first entry is OpenCode's own prompt. Afterwards, if the array has more than two entries and the first is unchanged,
   OpenCode joins entries 2..n with `"\n"`. A block pushed last stays last, and its bytes are what the plugin pushes.
   `sessionID` is missing when OpenCode generates an agent (no session): then nothing is pushed. The hook reads the
-  store only.
+  store only. The block is fetched in `chat.message`, after capture and before recall (`freeze.ensure`): once per
+  session, `GET /api/memory/frozen` within 800 ms, rendered by the contracts' `renderFrozen` and kept as `fz:<sessionID>`,
+  so a restarted OpenCode sends the same bytes. It freezes empty (and an empty block pushes nothing) when the fetch
+  fails, or when the session already has messages (read from the local OpenCode server; an unreadable history counts
+  as one), since new bytes in front of a conversation under way would break its cache. Only compaction refreshes it
+  (`freeze.refresh`), keeping the old block when that fetch fails.
 - **Per-turn recall.** `chat.message` runs once per new user message, before OpenCode saves it; parts left in
   `output.parts` are saved with it and sent on every later request, unchanged. Editing the user's text part would show
   in the TUI, so recall adds its own text part with `synthetic: true`: the TUI, the web UI, copy, revert and fork all
@@ -137,6 +181,30 @@ client, a logger) and wires each hook to its module, so the tasks after it each 
 opencode.json can't choose where the token goes; the address must be https, or plain http to this machine), never
 follows a redirect (one fails open, so the body never reaches another host), sends the bearer token and
 `x-memory-client: opencode/<version>`, and never throws: a failure is `null` or `[]`. Without both settings the plugin registers nothing.
+
+**Capture and the outbox** (`outbox.ts`, the Claude Code client's design). Each event is redacted (the contracts'
+`redactDeep`), checked against `MemoryEvent`, and written to the store as `ob:<ulid>`; the ulid is its id and its
+idempotency key. Nothing touches the network on a turn's path: the flush runs on a 5 s timer (unref'd), unawaited when a
+session goes idle, and at `dispose` (backoff or not, and at most 3 s in all, a flush already under way included; what's
+left goes at the next start). It sends
+batches of 100 to `POST /api/memory/events` (5 s each), deletes only what came back 202, backs off 1 s, 2 s, 4 s … up to
+5 min while the API is down (the state is `bo:state`, so it survives a restart), and sets aside as `dead:<ulid>` an event
+the API refuses (400, 413, 422; the batch is split to find it) or a file that isn't a valid event. An entry it can't read
+at all (a folder, no permission) is passed over and left in place, so it never stops the flush. One flusher at a time: a promise
+in the process, `flush.lock` in the plugin's folder across processes (taken over after a minute). What's captured:
+
+| Source                                               | Event                                                                           |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `chat.message`: the user's text parts, not synthetic | `prompt`, `{ role: "user", text, messageID }`: the only kind that can be active |
+| `message.part.updated` text + `message.updated` done | `assistant`, `{ role: "assistant", text, messageID }`, once per message         |
+| the same, for a compaction's summary message         | `event`, `{ type: "compact_summary", text }`                                    |
+| `tool.execute.after` (called only on success)        | `tool`, `{ tool, status: "ok", callID }`: never the arguments or the output     |
+| a tool part in state `error` on the event stream     | `tool`, `{ tool, status: "error", callID }`                                     |
+| `session.created`, `session.compacted`               | `session`, `{ event: "start" \| "compacted" }`                                  |
+| `session.error`                                      | `session`, `{ event: "error", error: <its name> }`: never its message           |
+
+Text parts from a user message on the stream, synthetic parts (recall's) and ignored parts are never taken for the
+model's words.
 
 **Tests.** `test/host.ts` is a fake OpenCode host: it loads the module with OpenCode's own checks and calls the hooks
 the way OpenCode's code does (including the system array's join), against `test/fake-api.ts`, a stand-in API on a real
@@ -183,4 +251,17 @@ for the run's project.
 The team's environment (`.a6g/adapters/env.sh`): the app on 9316, MongoDB (`mongodb/mongodb-atlas-local:8.0`) on 9317,
 the stub AI provider inside the app (`MEMORY_AI_PROVIDER=stub`), and the sandbox's stub model provider on 9318 when a
 sandbox run needs it (`scripts/oc-sandbox.sh`, above). Production: one container of `apps/web` and MongoDB Atlas (vector and
-text search are Atlas features). A Dockerfile and CI are still to write.
+text search are Atlas features). CI is still to write.
+
+The image (`Dockerfile` at the root): `docker build -t strata-web .` makes a Node 24 slim image of the web app's
+standalone build that runs as `node`, listens on `PORT` (3000 by default) and checks itself on `/api/health`. Nothing
+is baked in; give it `MONGODB_URI`, `MEMORY_API_TOKEN` (optional: people use API keys), `MEMORY_AI_PROVIDER` (`stub`
+unless set, with the provider's own key), `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL` and `PUBLIC_PLUGIN_SOURCE` at run
+time: `docker run -p 3000:3000 -e MONGODB_URI -e BETTER_AUTH_SECRET -e BETTER_AUTH_URL -e PUBLIC_PLUGIN_SOURCE …
+strata-web`.
+
+To release: build the image, run `docker run --rm -e MONGODB_URI strata-web pnpm db:indexes` against the release's
+database (idempotent; it waits for the vector index and exits 1 if it isn't queryable), then replace the running
+container, with `PUBLIC_PLUGIN_SOURCE` set to the repository's git URL: /connect tells people to install the plugin
+from it, and without it shows no source at all (the container's own path means nothing on their machines). `db:seed`
+isn't in the image: it's for the team's environment.

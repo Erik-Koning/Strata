@@ -6,6 +6,9 @@ import { config } from "../config.ts";
 export interface Provider {
   name: string;
   dimensions: number;
+  // The least cosine similarity at which two memories in one scope say the same thing (the dedupe stage). Each
+  // provider's own: how close a paraphrase lands depends on the model.
+  duplicateCosine: number;
   embed(texts: string[]): Promise<number[][]>;
   summarize(messages: { role: string; text: string }[]): Promise<string | null>;
 }
@@ -61,9 +64,15 @@ export function stubSummarize(messages: { role: string; text: string }[]): strin
 const stub: Provider = {
   name: "stub",
   dimensions: STUB_DIMENSIONS,
+  // A rewording with the same content words ("Use tabs, not spaces" / "Tabs, not spaces") lands near 0.9; one changed
+  // word in a short fact ("money in cents" / "money in dollars") near 0.74, and must stay apart.
+  duplicateCosine: 0.85,
   embed: async (texts) => texts.map((t) => stubEmbed(t)),
   summarize: async (messages) => stubSummarize(messages),
 };
+
+// Which model made an embedding: a memory whose `embeddingModel` differs is embedded again (the embed stage).
+export const embeddingModel = (p: Provider = provider()): string => `${p.name}/${p.dimensions}`;
 
 export function provider(): Provider {
   const chosen = config().aiProvider;

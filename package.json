@@ -18,6 +18,7 @@
     "test:acceptance": "pnpm --filter @strata/claude-code run test:acceptance",
     "db:indexes": "pnpm --filter @strata/web run db:indexes",
     "db:seed": "pnpm --filter @strata/web run db:seed",
+    "check:cache": "node scripts/check-cache.ts",
     "sandbox:stub": "node scripts/stub-provider.ts"
   },
   "devDependencies": {
