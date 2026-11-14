@@ -211,9 +211,10 @@ What each hook means for the cache rules, as OpenCode's code calls it:
   prompt does. In 1.19.5, `Permission.ask` checks the agent's rules (the last match wins): the built-in agents start
   from `"*": "allow"`, so the prompt comes from `.opencode/opencode.json`'s `permission: { memory_save: "ask",
   memory_forget: "ask" }`, merged last. A refusal rejects with `PermissionRejectedError`; the tool lets it through, so
-  no request goes out and OpenCode stops the turn as it does for any refused tool. Search and forget's dry run list
-  memories one per line inside `<memories>`, whitespace collapsed and cut at 600 characters as `render.ts` does, and
-  say the lines are data, so a stored memory can't forge a line (and steer a forget to other ids).
+  no request goes out and OpenCode stops the turn as it does for any refused tool. Search lists memories one per line
+  inside `<memories>`, whitespace collapsed and cut at 600 characters as `render.ts` does, and says the lines are data,
+  so a stored memory can't forge a line (and steer a forget to other ids). Forget's dry run lists no memory text: it
+  gives the counts of memories, summaries and events it would remove and a plain `Ids: …` line.
 - **Events.** `MSG_TYPES` is `message.updated`, `message.part.updated`, `session.created`, `session.idle`,
   `session.compacted`, `session.error` (from the SDK's `Event` union).
 - **Timeouts.** OpenCode puts none on a hook: each is awaited in line (a slow `tool.execute.after` slows the tool, a slow
