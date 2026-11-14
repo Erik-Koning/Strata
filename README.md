@@ -115,8 +115,10 @@ What's left, in the order the team is working through it. Each group is one jour
 
 **Test harness**
 
-- [ ] Playwright suite and page checks (axe, overflow, touch targets) at desktop, laptop and phone, light and dark
+- [x] Playwright suite and page checks (axe, overflow, touch targets) at desktop, laptop and phone, light and dark
+      (`playwright.config.ts`, `e2e/`, `.a6g/harness.json`; "Testing" in `docs/architecture.md`)
 - [ ] End-to-end journeys: sign up, make a key, a session's memory shown, keep a candidate, forget with its cascade
+      (the first spec of each journey is in `e2e/journeys/`; the rest come with the journeys' test tasks)
 
 **OpenCode plugin**
 
@@ -195,6 +197,7 @@ is `{ project }`; the organisation and the person come from the key.
 | `pnpm test`            | Unit tests: no database, no network                                  |
 | `pnpm test:db`         | API and database tests on a database of their own on `MONGODB_URI`   |
 | `pnpm test:acceptance` | The plugin's hooks as real processes against a fake API              |
+| `pnpm test:e2e`        | The Playwright suite against a running app (`PLAYWRIGHT_BASE_URL`)   |
 | `pnpm build`           | The plugin's bundles (`clients/claude-code/dist`), then `next build` |
 | `pnpm db:indexes`      | Every index, the vector index included, idempotently                 |
 | `pnpm db:seed`         | Made-up memories for the pages                                       |

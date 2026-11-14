@@ -259,6 +259,102 @@ the way OpenCode's code does (including the system array's join), against `test/
 port. The acceptance tests live beside it. A real `opencode` runs only through the team's sandbox
 (`scripts/oc-sandbox.sh`), never the operator's own.
 
+## Testing
+
+Five levels, each where the gate runs it: unit (`pnpm test`, Vitest per package, no database), database and API
+(`pnpm test:db`, on a database of its own on `MONGODB_URI`), the plugin's acceptance tests (`pnpm test:acceptance`,
+its hooks as real processes), the end-to-end suite (`pnpm test:e2e`, Playwright, against a running app), and the page
+checks (`a6g pages`, the factory's, driven by `.a6g/harness.json`). The first three are the packages'; the last two are
+the harness, described here.
+
+### The suite
+
+`playwright.config.ts` at the root and `e2e/` (typechecked by `pnpm typecheck` through `e2e/tsconfig.json`):
+
+| Where                                 | What                                                                                                                             |
+| ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `e2e/auth.setup.ts`                   | The `auth` project: signs in as each seed user and saves `e2e/.auth/<state>.json` (ignored)                                      |
+| `e2e/cleanup.teardown.ts`             | The `cleanup` project, run when the specs are through: removes what the run made (`pnpm db:teardown`) and its states             |
+| `e2e/fixtures/namespace.ts`           | `NAMESPACE` (`A6G_NAMESPACE`), `named()` for ids that must be unique, `PROJECT`                                                  |
+| `e2e/fixtures/env.ts`                 | The team's app and database addresses (notes.md), for the default base and the cleanup                                           |
+| `e2e/fixtures/users.ts`               | The sign-in states (`member`, `member2`, `tester`): made-up accounts named after the namespace, and what each is for             |
+| `e2e/fixtures/app.ts`                 | What a person does, by role and label: sign up, sign in, add and forget a memory, make and revoke keys; `MemoryApi` for a client |
+| `e2e/fixtures/test.ts`                | `test` and `expect` for every spec: Playwright's with a fixed clock on each page                                                 |
+| `e2e/access.spec.ts`                  | `@access`: one person's key is refused another's scope on every route; the record is unchanged                                   |
+| `e2e/journeys/journey-<id>-*.spec.ts` | One file per journey, each test tagged `@journey-<id>`; the journey's test tasks add to it                                       |
+
+The app is never started by the tests: `PLAYWRIGHT_BASE_URL` says where it runs (the team's, `http://localhost:9316`,
+by default). To run it against your own preview:
+
+```sh
+PORT=9340 MONGODB_URI='mongodb://localhost:9317/<your-branch>?directConnection=true' pnpm dev                 # one terminal
+PLAYWRIGHT_BASE_URL=http://localhost:9340 MONGODB_URI='mongodb://localhost:9317/<your-branch>?directConnection=true' pnpm test:e2e
+```
+
+`MONGODB_URI` is the database your preview uses: the cleanup project removes the run's accounts there (only the API
+touches MongoDB, so the suite has to be told; against the team's app it knows). Page checks against a preview:
+`rm -rf e2e/.auth && a6g pages shots --base http://localhost:9340`. The states in `e2e/.auth` are sessions in whichever
+database made them, and a `localhost` cookie is sent to every port, so a state made against the team's app is dead on
+a preview and sends every signed-in page to `/sign-in`; with the folder gone, the factory signs in against your base.
+
+The factory runs the same suite with `a6g e2e try [files…]` (your worktree, recording nothing) and `a6g e2e run` (the
+integration branch, recorded; a journey is done only while its `@journey-<id>` tests pass), and the page checks with
+`a6g pages shots --base <url> [ids…]`.
+
+**Isolation.** Every run has a namespace (`A6G_NAMESPACE`: the factory sets one per run; a local run makes one). The
+`auth` project signs up three accounts, `<namespace>-<state>@strata.test`, through the app's own sign-up page (a
+password derived from the namespace, `e2e/fixtures/users.ts`; made-up people on a reserved domain):
+
+- `member`: what the page checks photograph. Furnished through the app: four memories added on `/memories`, a key made
+  on `/connect`, and with that key a session's events sent to the API, from which the pipeline makes one active memory
+  and one candidate. No spec writes to it, so `/connect`, `/audit` and the overview show the same picture run after run.
+- `member2`: a neighbour with one memory of their own, for the access tests to reach for.
+- `tester`: furnished like the member, for the specs that make and remove records (keys, memories, audit rows).
+
+Each account is a boundary of its own (the app shows a person only their own memory), so inside it the texts stay fixed.
+A second run with the same namespace signs in instead and adds nothing twice.
+
+**Cleanup.** When the specs are through, however they went, the `cleanup` project (the `chromium` project's teardown)
+runs `pnpm db:teardown` for the run's namespace: the three accounts go with their sessions, memories, events,
+summaries, audit entries and keys, and then the state files in `e2e/.auth`, which were those accounts' sessions.
+Nothing of another namespace is touched, and the `seed` namespace is refused (`a6g env reset` remakes it). The page
+checks run the `auth` project alone, so their states stay for them; their `pages-<id>` accounts are removed by nobody
+yet (see the harness task's report). A namespace a run left behind (a run killed before its teardown) goes with
+`A6G_NAMESPACE=<namespace> pnpm db:teardown`.
+
+**Writing a spec.** Import `test` and `expect` from `e2e/fixtures/test.ts`. A signed-in spec says so with
+`test.use({ storageState: stateFile("member") })`. Find things as a person does (`getByRole`, `getByLabel`, visible
+text), assert each of the journey's criteria where a person sees it, and tag the test with its journey. Make records
+through the app or the API with a key made on `/connect`, name anything that must be unique with `named()`, open a
+record by the id you made, and remove what you made in a `finally` (forget by a query of the run's name, or
+`forgetMemoryIfShown`; revoke the key), so it goes whether or not the test got that far. Write only as the `tester`
+(or `member2`): the `member` is the page checks' picture, and a key or a memory made on it changes `/connect`,
+`/audit` and the overview under them. Never change or remove a record your run didn't make. No `retries`, `grep`, `testIgnore`, `skip` or `fixme`: a test
+that fails at random is a harness bug to find; after merges the factory retries once itself and records a test that
+passes only then as flaky.
+
+### The manifest
+
+`.a6g/harness.json` tells the factory what the harness adds: the suite (`e2e.config`), the sign-in project and its
+state files (`auth`), and every page people reach (`pages`): its path, the sign-in it's seen with (`as`), who must be
+refused it (`refuses`: `member` on the sign-in and sign-up pages, which send a signed-in person home; `signed-out` on
+every page behind the session, which `proxy.ts` sends to `/sign-in`), and `mask` for what changes on its own or is
+personal: `time` (the Ago component), `aside .truncate` (the viewer's name and email), on the overview the two tiles
+that count by the clock ("Events today", "Sessions this week": they follow when the account's session was sent), and on
+`/connect` the code lines, the `kbd` path and the key prefixes. No `schemes` entry: the app follows the browser's `prefers-color-scheme`, which the
+factory emulates. The factory checks each page at desktop 1440, laptop 1024 and phone 390, light and dark: axe,
+overflow, touch targets (`team.json pages.minTarget`), focus, and a screenshot compared with the last one passed.
+
+A new page goes in `pages`; a new kind of person goes in `auth.states` and `e2e/auth.setup.ts`. A branch that checks
+less (a page gone or refusing fewer, a sign-in gone, fewer tests) needs the operator's approval to merge.
+
+### Seed data
+
+`pnpm db:seed` (run by `a6g env reset`) makes, under `A6G_NAMESPACE` (default `seed`) and once each: a Better Auth
+account `<namespace>-member@strata.test` (password `<namespace>-member-seed-pw`, or `SEED_PASSWORD`), memories of every
+status and kind with provenance of every source, a session's events, audit entries and an API key, so the pages have
+something to show and a person can sign in to look. The suite doesn't depend on it: each run makes its own.
+
 ## Running it
 
 The team's environment (`.a6g/adapters/env.sh`): the app on 9316, MongoDB (`mongodb/mongodb-atlas-local:8.0`) on 9317,
