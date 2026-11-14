@@ -34,6 +34,7 @@ export async function addMemory(input: NewMemory): Promise<{ memory: MemoryDoc; 
         // Now active, so dedupe compares it again (server/jobs/dedupe.ts).
         { $set: { status: "active", trust: input.trust, dedupedModel: null, updatedAt: new Date() } },
       );
+      await compareAgain(existing);
       // The promoting session repeated it too: recorded, so its summary names the memory and forget reaches it.
       await seenAgain(existing, input.provenance.sessionID);
       return { memory: { ...existing, status: "active", trust: input.trust, dedupedModel: null }, created: false };
@@ -72,6 +73,22 @@ async function seenAgain(existing: MemoryDoc, sessionID: string | null): Promise
   await memories().updateOne(
     { _id: existing._id, alsoSeenIn: { $ne: sessionID } },
     { $push: { alsoSeenIn: { $each: [sessionID], $slice: -20 } }, $set: { updatedAt: new Date() } },
+  );
+}
+
+// A memory just made active (kept, restored or saved again): dedupe compares it again, and the newer candidates of its
+// scope too. Dedupe compares each memory only with older ones, so a newer candidate already compared, while this one
+// was a candidate it couldn't supersede, would otherwise stay in the review queue beside it.
+export async function compareAgain(memory: Pick<MemoryDoc, "_id" | "scope">): Promise<void> {
+  await memories().updateMany(
+    {
+      "scope.org": memory.scope.org,
+      "scope.user": memory.scope.user,
+      "scope.project": memory.scope.project,
+      status: "candidate",
+      _id: { $gt: memory._id },
+    },
+    { $set: { dedupedModel: null } },
   );
 }
 

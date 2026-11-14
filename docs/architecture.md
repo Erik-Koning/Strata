@@ -70,7 +70,7 @@ log.
   both, and each is audited (`memory.supersede`, with the similarity and threshold). `dedupedModel` marks a memory
   compared, once per embedding model, so a second run changes nothing; it's cleared when a memory becomes active (Keep,
   or `memory_save` with a candidate's words), so a kept candidate is compared again and supersedes the older candidates
-  near it. Each memory is compared with at most the 5000 live memories of its scope just older than it.
+  near it; the newer candidates of its scope are cleared too, so they're compared again and superseded by it. Each memory is compared with at most the 5000 live memories of its scope just older than it.
 - **Embed** (`jobs/embed.ts`): every candidate or active memory whose `embeddingModel` (`stub/256`) isn't the current
   provider's is embedded again, 64 texts a call. `addMemory` embeds as it makes a memory, so this catches a provider
   change; a memory waiting for it is deduped on the run after.

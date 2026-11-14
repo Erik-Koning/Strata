@@ -3,6 +3,7 @@ import { MEMORY_KINDS, MEMORY_STATUSES, type MemoryKind, type MemoryStatus } fro
 import { ObjectId } from "mongodb";
 import { DEFAULT_ORG } from "./api-auth.ts";
 import { type AuditDoc, apiKeys, audits, events, type MemoryDoc, memories } from "./collections.ts";
+import { compareAgain } from "./memory/store.ts";
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -137,7 +138,7 @@ export async function auditTrail(userId: string, limit = 100): Promise<AuditDoc[
 
 export async function setStatus(userId: string, id: string, status: "active" | "archived"): Promise<boolean> {
   if (!ObjectId.isValid(id)) return false;
-  const result = await memories().updateOne(
+  const before = await memories().findOneAndUpdate(
     { _id: new ObjectId(id), "scope.org": DEFAULT_ORG, "scope.user": userId },
     // Kept (or restored): dedupe compares it again (dedupedModel cleared), now as an active memory.
     {
@@ -147,6 +148,10 @@ export async function setStatus(userId: string, id: string, status: "active" | "
         updatedAt: new Date(),
       },
     },
+    { projection: { _id: 1, scope: 1 } },
   );
-  return result.modifiedCount === 1;
+  if (!before) return false;
+  // And the newer candidates near it, which it may now supersede.
+  if (status === "active") await compareAgain(before);
+  return true;
 }

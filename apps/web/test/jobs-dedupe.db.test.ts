@@ -189,6 +189,42 @@ describe("a candidate a person keeps", () => {
     expect(await get(newer._id)).toMatchObject({ status: "active", dedupedModel: "stub/256" });
   });
 
+  it("is compared again once kept, and supersedes the newer candidates near it", async () => {
+    const older = await add("Tabs, not spaces, for indentation.", "candidate");
+    const newer = await add("Use tabs, not spaces, for indentation.", "candidate");
+    const elsewhere = await add("Use tabs, not spaces, for indentation.", "candidate", {
+      ...scope,
+      project: "acme/web",
+    });
+    expect((await dedupe()).changed).toBe(0);
+
+    expect(await setStatus(scope.user, older._id.toHexString(), "active")).toBe(true);
+    expect(await get(newer._id)).toMatchObject({ status: "candidate", dedupedModel: null });
+    // Another project's candidate isn't compared again: dedupe stays inside a scope.
+    expect(await get(elsewhere._id)).toMatchObject({ dedupedModel: "stub/256" });
+    expect(await dedupe()).toMatchObject({ processed: 2, changed: 2 });
+    expect(await get(newer._id)).toMatchObject({ status: "superseded", supersedes: older._id });
+    expect(await get(older._id)).toMatchObject({ status: "active", dedupedModel: "stub/256" });
+    expect(await get(elsewhere._id)).toMatchObject({ status: "candidate" });
+  });
+
+  it("supersedes the newer candidates near it when memory_save says its words", async () => {
+    const older = await add("Tabs, not spaces, for indentation.", "candidate");
+    const newer = await add("Use tabs, not spaces, for indentation.", "candidate");
+    await dedupe();
+    await addMemory({
+      scope,
+      kind: "convention",
+      text: older.text,
+      status: "active",
+      trust: "explicit",
+      confidence: 0.8,
+      provenance: { sessionID: "s-dedupe", messageID: null, eventId: "dd-save-older", source: "tool" },
+    });
+    expect(await dedupe()).toMatchObject({ processed: 2, changed: 2 });
+    expect(await get(newer._id)).toMatchObject({ status: "superseded", supersedes: older._id });
+  });
+
   it("is compared again when memory_save says the same words", async () => {
     const older = await add("Tabs, not spaces, for indentation.", "candidate");
     const newer = await add("Use tabs, not spaces, for indentation.", "candidate");
