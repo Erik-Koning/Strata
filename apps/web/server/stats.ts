@@ -2,7 +2,7 @@
 import { MEMORY_KINDS, MEMORY_STATUSES, type MemoryKind, type MemoryStatus } from "@strata/contracts";
 import { ObjectId } from "mongodb";
 import { DEFAULT_ORG } from "./api-auth.ts";
-import { audit } from "./audit.ts";
+import { audit, userActor } from "./audit.ts";
 import { type AuditDoc, apiKeys, audits, events, type MemoryDoc, memories } from "./collections.ts";
 import { compareAgain } from "./memory/store.ts";
 
@@ -143,7 +143,7 @@ export async function setStatus(
   userId: string,
   id: string,
   status: "active" | "archived",
-  actor: AuditDoc["actor"] = { kind: "user", id: userId, label: userId },
+  actor: AuditDoc["actor"] = userActor(userId),
 ): Promise<boolean> {
   if (!ObjectId.isValid(id)) return false;
   const before = await memories().findOneAndUpdate(

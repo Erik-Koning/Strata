@@ -27,6 +27,8 @@ export interface FakeApi {
   recalled: MemoryHit[];
   // "up" answers; "fail" answers 500 to everything; "hang" never answers; "garbage" answers 200 with a wrong shape.
   mode: "up" | "fail" | "hang" | "garbage";
+  // When set, a real forget (by confirm) is refused with this, as the API refuses a lapsed or mismatched confirm.
+  forgetRefusal: { status: number; code: string; message: string } | null;
   close(): Promise<void>;
 }
 
@@ -57,6 +59,7 @@ export async function startFakeApi(port = 0): Promise<FakeApi> {
     frozen: [],
     recalled: [],
     mode: "up",
+    forgetRefusal: null,
     close: async () => undefined,
   };
   const send = (res: ServerResponse, status: number, body: unknown): void => {
@@ -108,13 +111,23 @@ export async function startFakeApi(port = 0): Promise<FakeApi> {
         }
         case "POST /api/memory/forget": {
           // Two steps, as the API: a dry run gives a confirm; a real forget needs one, and the fake forgets 1 memory.
-          const { ids, dryRun, confirm } = body as { ids?: string[]; dryRun?: boolean; confirm?: string };
+          const { ids, dryRun, confirm, query } = body as {
+            ids?: string[];
+            dryRun?: boolean;
+            confirm?: string;
+            query?: string;
+          };
           if (!dryRun && !confirm)
             return send(res, 400, { error: { code: "invalid", message: "confirm: run a dry run first" } });
+          if (!dryRun && api.forgetRefusal) {
+            const { status, code, message } = api.forgetRefusal;
+            return send(res, status, { error: { code, message } });
+          }
           return send(res, 200, {
             dryRun: Boolean(dryRun),
-            ids: ids ?? [],
-            memories: ids?.length ?? 1,
+            // A dry run by query matches the first two of the fake's memories.
+            ids: ids ?? (query ? ["6750a0000000000000000001", "6750a0000000000000000002"] : []),
+            memories: ids?.length ?? (query ? 2 : 1),
             summaries: 2,
             events: 3,
             ...(dryRun ? { confirm: `fc_${"a".repeat(32)}` } : {}),

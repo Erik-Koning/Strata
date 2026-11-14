@@ -3,7 +3,7 @@
 import { randomBytes } from "node:crypto";
 import { ObjectId } from "mongodb";
 import { hashKey } from "./api-auth.ts";
-import { audit } from "./audit.ts";
+import { audit, userActor } from "./audit.ts";
 import { type ApiKeyDoc, apiKeys } from "./collections.ts";
 
 export async function createKey(userId: string, name: string): Promise<{ key: string; doc: ApiKeyDoc }> {
@@ -21,7 +21,7 @@ export async function createKey(userId: string, name: string): Promise<{ key: st
   };
   await apiKeys().insertOne(doc);
   await audit({
-    actor: { kind: "user", id: userId, label: "you" },
+    actor: userActor(userId),
     action: "key.create",
     targetIds: [doc._id.toHexString()],
     scope: null,
@@ -41,7 +41,7 @@ export async function revokeKey(userId: string, id: string): Promise<boolean> {
   );
   if (result.modifiedCount)
     await audit({
-      actor: { kind: "user", id: userId, label: "you" },
+      actor: userActor(userId),
       action: "key.revoke",
       targetIds: [id],
       scope: null,

@@ -56,11 +56,15 @@ export function MemoryList({ rows }: { rows: MemoryRow[] }) {
   };
 
   // Forgets what the dialog counted, by the preview's token; if it lapsed, counts again instead of removing anything.
-  const doForget = () =>
+  // Focus stays in the dialog throughout: Forget keeps it while the request runs (aria-disabled, not disabled, which
+  // would drop it to the page), and a recount hands it to Keep, so the person reads the new counts before going on.
+  const doForget = () => {
+    if (pending || !counts?.confirm) return;
+    const confirm = counts.confirm;
     start(async () => {
-      if (!counts?.confirm) return;
-      const result = await confirmForget(counts.confirm);
+      const result = await confirmForget(confirm);
       if (!result.ok) {
+        keep.current?.focus();
         setCounts(null);
         setRecounted(true);
         setCounts(await previewForget(targets));
@@ -70,6 +74,9 @@ export function MemoryList({ rows }: { rows: MemoryRow[] }) {
       setSelected(new Set());
       setDone(result);
     });
+  };
+  // The preview found nothing of these in the person's scope (forgotten already, say): Forget stays off, and says why.
+  const nothing = counts !== null && !counts.confirm;
 
   const all = rows.length > 0 && rows.every((r) => selected.has(r.id));
 
@@ -192,7 +199,9 @@ export function MemoryList({ rows }: { rows: MemoryRow[] }) {
           </h2>
           {counts ? (
             <>
-              <p className="mt-2 text-[14.5px] text-ink-2">This can't be undone:</p>
+              <p className="mt-2 text-[14.5px] text-ink-2">
+                {nothing ? "Nothing would be removed:" : "This can't be undone:"}
+              </p>
               <ul className="mt-3 grid gap-1.5 text-[14.5px]">
                 <li className="flex justify-between rounded-[8px] bg-surface-2 px-3 py-2">
                   <span>Memories removed</span> <span className="font-mono tabular-nums">{counts.memories}</span>
@@ -211,20 +220,35 @@ export function MemoryList({ rows }: { rows: MemoryRow[] }) {
                   That count had expired, so nothing was forgotten yet. These are the counts now.
                 </p>
               ) : null}
-              <p className="mt-3 text-[13.5px] text-ink-3">
-                Sessions already running keep their frozen block until they compact. The audit log records this.
-              </p>
+              {nothing ? null : (
+                <p className="mt-3 text-[13.5px] text-ink-3">
+                  Sessions already running keep their frozen block until they compact. The audit log records this.
+                </p>
+              )}
             </>
           ) : (
             <p className="mt-3 flex items-center gap-2 text-[14px] text-ink-3">
               <LoaderCircle size={15} className="animate-spin" aria-hidden /> Counting what would go…
             </p>
           )}
+          {nothing ? (
+            <p id="forget-nothing" className="mt-4 text-[13.5px] text-ink-2">
+              Nothing matches in your scope: {targets.length === 1 ? "this memory is" : "these memories are"} already
+              gone, so there's nothing to forget.
+            </p>
+          ) : null}
           <div className="mt-6 flex justify-end gap-2">
             <button ref={keep} type="button" className="btn" onClick={() => dialog.current?.close()}>
               Keep them
             </button>
-            <button type="button" className="btn btn-danger" disabled={!counts?.confirm || pending} onClick={doForget}>
+            <button
+              type="button"
+              className="btn btn-danger"
+              disabled={!counts?.confirm}
+              aria-disabled={pending || undefined}
+              aria-describedby={nothing ? "forget-nothing" : undefined}
+              onClick={doForget}
+            >
               {pending && counts ? (
                 <LoaderCircle size={15} className="animate-spin" aria-hidden />
               ) : (
