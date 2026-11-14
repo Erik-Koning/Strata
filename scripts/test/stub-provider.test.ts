@@ -1,10 +1,20 @@
 // The stub provider the OpenCode sandbox runs against: deterministic replies, a faithful record, loopback only.
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { request } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { createStub, decide, HOST, listen, MODEL, type RecordedRequest, type Stub } from "../stub-provider.ts";
+import {
+  createStub,
+  decide,
+  HOST,
+  hostIsLocal,
+  listen,
+  MODEL,
+  type RecordedRequest,
+  type Stub,
+} from "../stub-provider.ts";
 
 let stub: Stub;
 let dir: string;
@@ -40,6 +50,27 @@ describe("the stub provider", () => {
     const address = stub.server.address() as AddressInfo;
     expect(address.address).toBe("127.0.0.1");
     expect(HOST).toBe("127.0.0.1");
+  });
+
+  test("answers only to this machine's own names (no DNS rebinding)", async () => {
+    expect(hostIsLocal("127.0.0.1:9318")).toBe(true);
+    expect(hostIsLocal("localhost")).toBe(true);
+    expect(hostIsLocal("[::1]:9318")).toBe(true);
+    expect(hostIsLocal("stub.attacker.example:9318")).toBe(false);
+    expect(hostIsLocal(undefined)).toBe(false);
+    // fetch won't send a Host of one's own (a forbidden header), so a plain request stands in for the browser.
+    const steered = await new Promise<number>((resolve, reject) => {
+      const { port } = stub.server.address() as AddressInfo;
+      request({ host: HOST, port, path: "/_stub/requests", headers: { host: "stub.attacker.example" } }, (res) => {
+        res.resume();
+        resolve(res.statusCode ?? 0);
+      })
+        .on("error", reject)
+        .end();
+    });
+    expect(steered).toBe(421);
+    const health = await fetch(`${stub.url}/_stub/health`);
+    expect(health.status).toBe(200);
   });
 
   test("lists its one model", async () => {

@@ -4,6 +4,8 @@
 // bytes across requests or see what the plugin put into a prompt.
 //
 // It binds 127.0.0.1 only: a provider endpoint with no authentication must never be reachable from off this machine.
+// It also answers only requests whose Host header names this machine (127.0.0.1, localhost, ::1): a page in a browser
+// on this machine can't read the record through a name that resolves here (DNS rebinding).
 //
 //   node scripts/stub-provider.ts                      # 127.0.0.1:9318 (STUB_PORT changes the port)
 //   STUB_RECORD_FILE=requests.jsonl node scripts/stub-provider.ts   # also appends each request to that file
@@ -181,6 +183,14 @@ function json(res: ServerResponse, status: number, body: unknown): void {
   res.end(JSON.stringify(body));
 }
 
+// The Host header names this machine, with or without a port: 127.0.0.1, localhost, [::1]. Anything else is a request
+// steered here through another name, and is refused before any route is looked at.
+export function hostIsLocal(host: string | undefined): boolean {
+  if (!host) return false;
+  const name = host.startsWith("[") ? host.slice(0, host.indexOf("]") + 1) : host.replace(/:\d+$/, "");
+  return name === "127.0.0.1" || name === "localhost" || name === "[::1]";
+}
+
 export function createStub(options: StubOptions = {}): Stub {
   const requests: RecordedRequest[] = [];
   let counter = 0;
@@ -189,6 +199,11 @@ export function createStub(options: StubOptions = {}): Stub {
     const url = new URL(req.url ?? "/", "http://stub");
     const path = url.pathname.replace(/\/+$/, "") || "/";
     try {
+      if (!hostIsLocal(req.headers.host)) {
+        return json(res, 421, {
+          error: { message: "the stub answers only to this machine's own names", type: "misdirected_request" },
+        });
+      }
       if (req.method === "GET" && path === "/_stub/health") return json(res, 200, { ok: true, model: MODEL });
       if (req.method === "GET" && path === "/_stub/requests") return json(res, 200, requests);
       if (req.method === "DELETE" && path === "/_stub/requests") {
