@@ -1,14 +1,128 @@
-// The memory tools (task #12): memory_search, memory_save and memory_forget, each one API call.
+// The memory tools (task #12): memory_search, memory_save and memory_forget, each one API call, with the Claude Code
+// client's MCP server (clients/claude-code/src/mcp-server.ts) as the reference for what they do and say.
 //
 // A server plugin registers tools as its hooks' `tool` map: name -> tool({ description, args, execute }). args is a
-// zod raw shape built with tool.schema (the plugin package's own zod); execute(args, context) gets
-// { sessionID, messageID, agent, directory, worktree, abort, metadata(), ask() } and returns a string, or
-// { title?, output, metadata?, attachments? }. The tool list is fixed when the plugin loads: never changed mid-session.
+// zod raw shape built with tool.schema (the plugin package's own zod); OpenCode validates a call's arguments with it
+// before execute(args, context) runs. execute returns a string, or { title?, output, metadata?, attachments? }.
 //
-// The skeleton (#7) registers none yet.
-import type { ToolDefinition } from "@opencode-ai/plugin";
+// The prompt cache: the tool list is part of what OpenCode sends, so it's built once, when the plugin loads, and never
+// changes: the same names, descriptions and schemas whatever the API does. Nothing here keeps state or caches; each call
+// goes to the API (5 s budget) and an answer that doesn't come back is a readable message, never a throw. What the agent
+// sends is redacted before it leaves the machine, as the outbox does with captured events; the API redacts again.
+
+import { type ToolContext, type ToolDefinition, tool } from "@opencode-ai/plugin";
+import type { MemoryHit, MemoryKind } from "@strata/contracts";
+import { redact } from "@strata/contracts/redact";
 import type { MemoryContext } from "./context.ts";
 
-export function makeTools(_ctx: MemoryContext): Record<string, ToolDefinition> {
-  return {};
+const z = tool.schema;
+
+// The ones a person saves; "summary" is the pipeline's own.
+export const SAVE_KINDS = ["preference", "fact", "decision", "convention"] as const satisfies readonly MemoryKind[];
+export const DEFAULT_K = 6;
+// The contracts' limits, so a call the API would refuse is caught here with a message the agent can act on.
+const QUERY_MAX = 8000;
+const FORGET_QUERY_MAX = 500;
+const TEXT_MAX = 4000;
+const ID = /^[a-f0-9]{24}$/;
+
+const unreachable = (what: string): string =>
+  `Strata didn't answer, so ${what}. The session goes on without it; try again later, or check MEMORY_API_URL.`;
+
+const list = (memories: readonly MemoryHit[]): string =>
+  memories.map((m) => `- ${m._id} [${m.kind}] ${m.text}`).join("\n");
+
+export function makeTools(ctx: MemoryContext): Record<string, ToolDefinition> {
+  const { api, config } = ctx;
+  const scope = { project: config.project };
+
+  return {
+    memory_search: tool({
+      description:
+        "Search the user's long-term memory (their preferences, conventions, decisions and facts from earlier sessions) for anything relevant to a question. Returns each memory with its id.",
+      args: {
+        query: z.string().min(1).max(QUERY_MAX).describe("What to look for, in plain words."),
+        k: z.number().int().min(1).max(20).optional().describe(`How many memories at most (default ${DEFAULT_K}).`),
+      },
+      async execute(args, context: ToolContext) {
+        const query = redact(args.query.trim()).slice(0, QUERY_MAX);
+        if (!query) return "Give a query to search for.";
+        const k = typeof args.k === "number" ? Math.min(20, Math.max(1, Math.round(args.k))) : DEFAULT_K;
+        // api.search, not api.recall: the tool tells "nothing found" from "no answer".
+        const memories = await api.search({ sessionID: context.sessionID, scope, query, k });
+        if (memories === null) return { title: "Memory search failed", output: unreachable("nothing was searched") };
+        if (!memories.length) return { title: "Memory: nothing found", output: "Nothing in memory matches that." };
+        return {
+          title: `Memory: ${memories.length} found`,
+          output: `${memories.length} found:\n${list(memories)}`,
+          metadata: { ids: memories.map((m) => m._id) },
+        };
+      },
+    }),
+
+    memory_save: tool({
+      description:
+        "Save something to the user's long-term memory when they ask you to remember it. Keep their meaning and their words; one fact, preference, convention or decision per call.",
+      args: {
+        text: z.string().min(1).max(TEXT_MAX).describe("What to remember, as one self-contained sentence."),
+        kind: z.enum(SAVE_KINDS).optional().describe("What sort of memory it is (default fact)."),
+      },
+      async execute(args, context: ToolContext) {
+        const text = redact(args.text.trim()).slice(0, TEXT_MAX);
+        if (!text) return "Give the text to remember.";
+        const kind: MemoryKind = (SAVE_KINDS as readonly string[]).includes(args.kind ?? "")
+          ? (args.kind as MemoryKind)
+          : "fact";
+        const saved = await api.save({ sessionID: context.sessionID, scope, text, kind });
+        if (!saved) return { title: "Memory not saved", output: unreachable("nothing was saved") };
+        const { memory } = saved;
+        return {
+          title: `Saved to memory [${memory.kind}]`,
+          output: `Saved ${memory._id} [${memory.kind}] ${memory.text}`,
+          metadata: { id: memory._id },
+        };
+      },
+    }),
+
+    memory_forget: tool({
+      description:
+        "Forget memories when the user asks you to. Give the ids memory_search returned, or a query. Run it with dryRun first and tell the user what would be removed, including the summaries made from them, before removing anything.",
+      args: {
+        ids: z.array(z.string()).max(500).optional().describe("The memories' ids, as memory_search gave them."),
+        query: z
+          .string()
+          .max(FORGET_QUERY_MAX)
+          .optional()
+          .describe("Forget everything matching this, in place of ids."),
+        dryRun: z.boolean().optional().describe("Say what would be removed, and remove nothing."),
+      },
+      async execute(args) {
+        const ids = (args.ids ?? []).map((id) => id.trim());
+        const query = redact((args.query ?? "").trim()).slice(0, FORGET_QUERY_MAX);
+        if (ids.length && query) return "Give the ids or a query, not both.";
+        if (!ids.length && !query) return "Give the ids to forget, or a query.";
+        const bad = ids.filter((id) => !ID.test(id));
+        if (bad.length) return `These aren't memory ids: ${bad.join(", ")}. Use the ids memory_search returns.`;
+        const dryRun = args.dryRun === true;
+        const result = await api.forget({ scope, ...(ids.length ? { ids } : { query }), dryRun });
+        if (!result)
+          return {
+            title: "Memory not forgotten",
+            output: unreachable(dryRun ? "nothing was checked" : "nothing was forgotten"),
+          };
+        const what = `${result.memories} memories, ${result.summaries} summaries made from them, and ${result.events} captured events`;
+        if (result.dryRun)
+          return {
+            title: "Memory: forget (dry run)",
+            output: `Would forget ${what}. Ids: ${result.ids.join(", ") || "none"}\nNothing is removed yet: show the user, and run memory_forget again with dryRun false once they agree.`,
+            metadata: { dryRun: true, ids: result.ids },
+          };
+        return {
+          title: "Memory forgotten",
+          output: `Forgot ${what}.`,
+          metadata: { dryRun: false, ids: result.ids },
+        };
+      },
+    }),
+  };
 }

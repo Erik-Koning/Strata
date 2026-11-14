@@ -161,6 +161,10 @@ What each hook means for the cache rules, as OpenCode's code calls it:
 - **Tools.** `args` is a zod raw shape made with `tool.schema` (the plugin package's own zod 4.1.8, not the contracts');
   `execute(args, context)` gets `{ sessionID, messageID, agent, directory, worktree, abort, metadata(), ask() }` and
   returns a string or `{ title?, output, metadata?, attachments? }`. The tool list is fixed at load.
+  `tools.ts` registers `memory_search` (recall, `k` 1–20, default 6), `memory_save` (save; `kind` one of preference,
+  fact, decision, convention, default fact) and `memory_forget` (ids or a query, `dryRun` first, then for real), as the
+  Claude Code MCP server does. Each is one API call (5 s), redacts what it sends, keeps no state, and answers a failure
+  with a sentence ("Strata didn't answer, so nothing was saved…"), never a throw.
 - **Events.** `MSG_TYPES` is `message.updated`, `message.part.updated`, `session.created`, `session.idle`,
   `session.compacted`, `session.error` (from the SDK's `Event` union).
 - **Timeouts.** OpenCode puts none on a hook: each is awaited in line (a slow `tool.execute.after` slows the tool, a slow

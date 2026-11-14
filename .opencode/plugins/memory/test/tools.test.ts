@@ -1,0 +1,246 @@
+// The memory tools through the fake OpenCode host: each one is one API call with the contracts' shape, says what
+// happened in words the agent can pass on, fails open with a readable message, and the tool list never changes.
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { type ToolContext, type ToolResult, tool } from "@opencode-ai/plugin";
+import type { MemoryHit } from "@strata/contracts";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import * as mod from "../index.ts";
+import { type FakeApi, freePort, startFakeApi, TOKEN } from "./fake-api.ts";
+import { type FakeHost, startHost } from "./host.ts";
+
+const PROJECT = "github.com/acme/app";
+const hits: MemoryHit[] = [
+  { _id: "6750a0000000000000000001", kind: "preference", text: "Prefers pnpm over npm." },
+  { _id: "6750a0000000000000000002", kind: "convention", text: "Tests sit next to the code." },
+];
+
+let fake: FakeApi;
+let hosts: FakeHost[] = [];
+beforeEach(async () => {
+  fake = await startFakeApi();
+});
+afterEach(async () => {
+  for (const h of hosts) await h.dispose();
+  hosts = [];
+  await fake.close();
+});
+
+async function host(url = fake.url): Promise<FakeHost> {
+  const env = {
+    MEMORY_API_URL: url,
+    MEMORY_API_TOKEN: TOKEN,
+    MEMORY_PROJECT: PROJECT,
+    MEMORY_HOME: mkdtempSync(join(tmpdir(), "strata-oc-tools-")),
+  };
+  const started = await startHost(mod, { server: mod.makeServer(env) });
+  hosts.push(started);
+  return started;
+}
+
+// Calls a tool the way OpenCode does: the arguments are checked against the tool's own schema first (a call that
+// fails it never reaches execute), then execute(args, context).
+async function call(h: FakeHost, name: string, args: Record<string, unknown>, sessionID = "ses_tools") {
+  const def = h.hooks.tool?.[name];
+  if (!def) throw new Error(`no tool ${name}`);
+  const parsed = tool.schema.object(def.args).parse(args);
+  const context: ToolContext = {
+    sessionID,
+    messageID: "msg_1",
+    agent: "build",
+    directory: "/repo",
+    worktree: "/repo",
+    abort: new AbortController().signal,
+    metadata: () => undefined,
+    ask: async () => undefined,
+  };
+  const result: ToolResult = await def.execute(parsed as never, context);
+  return typeof result === "string" ? { output: result, title: undefined, metadata: undefined } : result;
+}
+const sentBody = (): unknown => fake.requests[0]?.body ?? {};
+const memoryCalls = (api: FakeApi) => api.requests.filter((r) => r.path.startsWith("/api/memory/"));
+
+describe("the tool list", () => {
+  it("registers memory_search, memory_save and memory_forget, each with a description and a schema", async () => {
+    const h = await host();
+    const tools = h.hooks.tool ?? {};
+    expect(Object.keys(tools).sort()).toEqual(["memory_forget", "memory_save", "memory_search"]);
+    for (const def of Object.values(tools)) {
+      expect(def.description.length).toBeGreaterThan(40);
+      expect(typeof def.execute).toBe("function");
+    }
+    expect(Object.keys(tools.memory_search?.args ?? {})).toEqual(["query", "k"]);
+    expect(Object.keys(tools.memory_save?.args ?? {})).toEqual(["text", "kind"]);
+    expect(Object.keys(tools.memory_forget?.args ?? {})).toEqual(["ids", "query", "dryRun"]);
+  });
+
+  it("is the same map, unchanged, after calls that work and calls that fail (the prompt cache)", async () => {
+    const h = await host();
+    const before = h.hooks.tool;
+    const snapshot = JSON.stringify(
+      Object.entries(before ?? {}).map(([name, def]) => [
+        name,
+        def.description,
+        tool.schema.toJSONSchema(tool.schema.object(def.args)),
+      ]),
+    );
+    await call(h, "memory_search", { query: "pnpm" });
+    fake.mode = "fail";
+    await call(h, "memory_save", { text: "Use tabs." });
+    expect(h.hooks.tool).toBe(before);
+    expect(
+      JSON.stringify(
+        Object.entries(h.hooks.tool ?? {}).map(([name, def]) => [
+          name,
+          def.description,
+          tool.schema.toJSONSchema(tool.schema.object(def.args)),
+        ]),
+      ),
+    ).toBe(snapshot);
+  });
+
+  it("makes no network call when it registers", async () => {
+    await host();
+    expect(memoryCalls(fake)).toEqual([]);
+  });
+});
+
+describe("memory_search", () => {
+  it("is one recall call with the query, k, the session and the project, and lists each memory with its id", async () => {
+    fake.recalled = hits;
+    const h = await host();
+    const result = await call(h, "memory_search", { query: "package manager", k: 3 }, "ses_42");
+    expect(memoryCalls(fake)).toHaveLength(1);
+    expect(fake.requests[0]).toMatchObject({
+      method: "POST",
+      path: "/api/memory/recall",
+      authorization: `Bearer ${TOKEN}`,
+      body: { sessionID: "ses_42", scope: { project: PROJECT }, query: "package manager", k: 3 },
+    });
+    expect(result.output).toBe(
+      "2 found:\n- 6750a0000000000000000001 [preference] Prefers pnpm over npm.\n- 6750a0000000000000000002 [convention] Tests sit next to the code.",
+    );
+    expect(result.title).toBe("Memory: 2 found");
+  });
+
+  it("asks for 6 by default, and says so plainly when nothing matches", async () => {
+    const h = await host();
+    const result = await call(h, "memory_search", { query: "anything" });
+    expect((sentBody() as { k: number }).k).toBe(6);
+    expect(result.output).toBe("Nothing in memory matches that.");
+  });
+
+  it("redacts a secret in the query before it leaves the machine", async () => {
+    const h = await host();
+    await call(h, "memory_search", { query: `the key ${["ghp", "x".repeat(36)].join("_")}` });
+    const sent = (sentBody() as { query: string }).query;
+    expect(sent).not.toContain("ghp_");
+    expect(sent).toContain("[REDACTED:github-token]");
+  });
+
+  it("refuses a k out of range and an empty query before any call", async () => {
+    const h = await host();
+    await expect(call(h, "memory_search", { query: "x", k: 50 })).rejects.toThrow();
+    await expect(call(h, "memory_search", { query: "" })).rejects.toThrow();
+    expect((await call(h, "memory_search", { query: "   " })).output).toBe("Give a query to search for.");
+    expect(memoryCalls(fake)).toEqual([]);
+  });
+});
+
+describe("memory_save", () => {
+  it("is one save call: the text, the kind, the session and the project, and says what was saved", async () => {
+    const h = await host();
+    const result = await call(h, "memory_save", { text: "  Always use pnpm.  ", kind: "preference" }, "ses_9");
+    expect(memoryCalls(fake)).toHaveLength(1);
+    expect(fake.requests[0]).toMatchObject({
+      method: "POST",
+      path: "/api/memory/save",
+      body: { sessionID: "ses_9", scope: { project: PROJECT }, text: "Always use pnpm.", kind: "preference" },
+    });
+    expect(result.output).toBe("Saved 6750a00000000000000000ff [preference] Always use pnpm.");
+  });
+
+  it("saves a fact when no kind is given, and won't take the pipeline's own kind", async () => {
+    const h = await host();
+    await call(h, "memory_save", { text: "Node 24 in CI." });
+    expect((sentBody() as { kind: string }).kind).toBe("fact");
+    await expect(call(h, "memory_save", { text: "x", kind: "summary" })).rejects.toThrow();
+    expect(memoryCalls(fake)).toHaveLength(1);
+  });
+
+  it("redacts a secret before it's sent", async () => {
+    const h = await host();
+    await call(h, "memory_save", { text: `Deploy token is ${["glpat", "y".repeat(22)].join("-")}` });
+    const sent = (sentBody() as { text: string }).text;
+    expect(sent).toBe("Deploy token is [REDACTED:gitlab-token]");
+  });
+});
+
+describe("memory_forget", () => {
+  it("dry-runs by ids: one forget call, removes nothing, and tells the agent to ask the user first", async () => {
+    const h = await host();
+    const ids = hits.map((m) => m._id);
+    const result = await call(h, "memory_forget", { ids, dryRun: true });
+    expect(memoryCalls(fake)).toHaveLength(1);
+    expect(fake.requests[0]).toMatchObject({
+      method: "POST",
+      path: "/api/memory/forget",
+      body: { scope: { project: PROJECT }, ids, dryRun: true },
+    });
+    expect(result.output).toBe(
+      `Would forget 2 memories, 2 summaries made from them, and 3 captured events. Ids: ${ids.join(", ")}\nNothing is removed yet: show the user, and run memory_forget again with dryRun false once they agree.`,
+    );
+  });
+
+  it("then forgets for real by query when confirmed", async () => {
+    const h = await host();
+    const result = await call(h, "memory_forget", { query: "pnpm", dryRun: false });
+    expect(fake.requests[0]?.body).toEqual({ scope: { project: PROJECT }, query: "pnpm", dryRun: false });
+    expect(result.output).toBe("Forgot 1 memories, 2 summaries made from them, and 3 captured events.");
+  });
+
+  it("asks for ids or a query, not both and not neither, and refuses what isn't an id, without a call", async () => {
+    const h = await host();
+    expect((await call(h, "memory_forget", {})).output).toBe("Give the ids to forget, or a query.");
+    expect((await call(h, "memory_forget", { ids: [hits[0]?._id], query: "x" })).output).toBe(
+      "Give the ids or a query, not both.",
+    );
+    expect((await call(h, "memory_forget", { ids: ["not-an-id"] })).output).toBe(
+      "These aren't memory ids: not-an-id. Use the ids memory_search returns.",
+    );
+    expect(memoryCalls(fake)).toEqual([]);
+  });
+});
+
+describe("when Strata doesn't answer", () => {
+  const cases: [string, Record<string, unknown>, string][] = [
+    ["memory_search", { query: "pnpm" }, "nothing was searched"],
+    ["memory_save", { text: "Use tabs." }, "nothing was saved"],
+    ["memory_forget", { ids: [hits[0]?._id], dryRun: true }, "nothing was checked"],
+    ["memory_forget", { query: "tabs" }, "nothing was forgotten"],
+  ];
+
+  for (const mode of ["fail", "garbage"] as const) {
+    it(`each tool says so in words when the API answers ${mode === "fail" ? "500" : "nonsense"}`, async () => {
+      const h = await host();
+      fake.mode = mode;
+      for (const [name, args, what] of cases) {
+        const result = await call(h, name, args);
+        expect(result.output).toBe(
+          `Strata didn't answer, so ${what}. The session goes on without it; try again later, or check MEMORY_API_URL.`,
+        );
+      }
+    });
+  }
+
+  it("each tool fails open when the API is down, and never shows the token", async () => {
+    const h = await host(`http://127.0.0.1:${await freePort()}`);
+    for (const [name, args] of cases) {
+      const result = await call(h, name, args);
+      expect(result.output).toMatch(/^Strata didn't answer/);
+      expect(JSON.stringify(result)).not.toContain(TOKEN);
+    }
+    expect(JSON.stringify(h.logs)).not.toContain(TOKEN);
+  });
+});
