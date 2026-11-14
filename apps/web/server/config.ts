@@ -1,4 +1,5 @@
 // The app's settings, read once from the environment and checked. Every name is in .env.example with no value.
+import { randomBytes } from "node:crypto";
 import { dirname, resolve } from "node:path";
 import { z } from "zod";
 
@@ -36,6 +37,21 @@ export function pluginSource(setting: string | undefined, nodeEnv: string | unde
   return cwd.endsWith("/apps/web") ? dirname(dirname(cwd)) : resolve(/*turbopackIgnore: true*/ cwd);
 }
 
+// The session secret, which signs session cookies and everything else Better Auth signs. A production server refuses to
+// start without BETTER_AUTH_SECRET: a default would be a secret anyone reading this repository knows. Anywhere else a
+// missing one is made at random once per process (kept on globalThis, so every module instance of a development server
+// agrees), which signs everyone out when the server restarts. `next build` runs as production too, but only prerenders:
+// it signs nothing that outlives it, so it gets a random one rather than needing the real secret at build time. It never
+// comes from the service token: rotating one must not change the other.
+export function sessionSecret(setting: string | undefined, nodeEnv: string | undefined, phase?: string): string {
+  if (setting) return setting;
+  if (nodeEnv === "production" && phase !== "phase-production-build")
+    throw new Error("Settings: BETTER_AUTH_SECRET is required in production (at least 32 random characters)");
+  const held = globalThis as typeof globalThis & { strataDevSessionSecret?: string };
+  held.strataDevSessionSecret ??= randomBytes(32).toString("base64url");
+  return held.strataDevSessionSecret;
+}
+
 let cached: Config | null = null;
 
 export function config(): Config {
@@ -44,11 +60,7 @@ export function config(): Config {
   if (!parsed.success)
     throw new Error(`Settings: ${parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`);
   const env = parsed.data;
-  // The session secret: set it anywhere real. Without one, a secret derived from the service token keeps sessions valid
-  // across restarts of a local run; with neither, a development-only constant.
-  const authSecret =
-    env.BETTER_AUTH_SECRET ??
-    (env.MEMORY_API_TOKEN ? `derived:${env.MEMORY_API_TOKEN}` : "strata-development-secret-only!!");
+  const authSecret = sessionSecret(env.BETTER_AUTH_SECRET, process.env.NODE_ENV, process.env.NEXT_PHASE);
   cached = {
     mongoUri: env.MONGODB_URI,
     serviceToken: env.MEMORY_API_TOKEN ?? null,
@@ -59,6 +71,17 @@ export function config(): Config {
     pluginSource: pluginSource(env.PUBLIC_PLUGIN_SOURCE || undefined, process.env.NODE_ENV, process.cwd()),
   };
   return cached;
+}
+
+// For a production server's start (instrumentation.ts): Next only logs an error thrown there and keeps serving, so a
+// missing or invalid setting ends the process instead. The message names the setting, never a value.
+export function configOrExit(): Config {
+  try {
+    return config();
+  } catch (error) {
+    console.error(`Strata can't start: ${(error as Error).message}`);
+    process.exit(1);
+  }
 }
 
 // For tests that change the environment between cases.
