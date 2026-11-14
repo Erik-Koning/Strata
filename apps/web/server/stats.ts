@@ -124,17 +124,52 @@ export async function recentMemories(userId: string, limit = 5): Promise<MemoryD
     .toArray();
 }
 
-export async function auditTrail(userId: string, limit = 100): Promise<AuditDoc[]> {
+// The audit page's filter: what a governance question looks for, each a set of actions.
+export const AUDIT_FILTERS = {
+  all: null,
+  forgets: ["memory.forget"],
+  memories: [
+    "memory.save",
+    "memory.compress",
+    "memory.promote",
+    "memory.supersede",
+    "memory.summarize",
+    "memory.archive",
+  ],
+  keys: ["key.create", "key.revoke"],
+} as const satisfies Record<string, AuditDoc["action"][] | null>;
+export type AuditFilter = keyof typeof AUDIT_FILTERS;
+
+export const AUDIT_PAGE_SIZE = 50;
+
+// One page of a person's audit trail, newest first: what they did, what their keys did, and what was done to their
+// memory (scope.user). `pages` counts at least one page, and a page past the end shows the last one.
+export async function auditTrail(
+  userId: string,
+  query: { page?: number; filter?: AuditFilter; pageSize?: number } = {},
+): Promise<{ rows: AuditDoc[]; total: number; page: number; pages: number }> {
   const keyIds = (
     await apiKeys()
       .find({ userId }, { projection: { _id: 1 } })
       .toArray()
   ).map((k) => k._id.toHexString());
-  return audits()
-    .find({ $or: [{ "scope.user": userId }, { "actor.id": userId }, { "actor.id": { $in: keyIds } }] })
-    .sort({ ts: -1 })
-    .limit(limit)
+  const size = query.pageSize ?? AUDIT_PAGE_SIZE;
+  const actions = query.filter && Object.hasOwn(AUDIT_FILTERS, query.filter) ? AUDIT_FILTERS[query.filter] : null;
+  const filter = {
+    $or: [{ "scope.user": userId }, { "actor.id": userId }, { "actor.id": { $in: keyIds } }],
+    ...(actions ? { action: { $in: [...actions] } } : {}),
+  };
+  const total = await audits().countDocuments(filter);
+  const pages = Math.max(1, Math.ceil(total / size));
+  const page = Math.min(Math.max(1, Math.floor(query.page ?? 1) || 1), pages);
+  const rows = await audits()
+    .find(filter)
+    // _id breaks ties between entries written in the same millisecond, so no entry shows on two pages or none.
+    .sort({ ts: -1, _id: -1 })
+    .skip((page - 1) * size)
+    .limit(size)
     .toArray();
+  return { rows, total, page, pages };
 }
 
 // The statuses a person may move a memory to, each from the statuses it may start at.
