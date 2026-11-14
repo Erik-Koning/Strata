@@ -182,6 +182,30 @@ opencode.json can't choose where the token goes; the address must be https, or p
 follows a redirect (one fails open, so the body never reaches another host), sends the bearer token and
 `x-memory-client: opencode/<version>`, and never throws: a failure is `null` or `[]`. Without both settings the plugin registers nothing.
 
+**Capture and the outbox** (`outbox.ts`, the Claude Code client's design). Each event is redacted (the contracts'
+`redactDeep`), checked against `MemoryEvent`, and written to the store as `ob:<ulid>`; the ulid is its id and its
+idempotency key. Nothing touches the network on a turn's path: the flush runs on a 5 s timer (unref'd), unawaited when a
+session goes idle, and at `dispose` (backoff or not, and at most 3 s in all, a flush already under way included; what's
+left goes at the next start). It sends
+batches of 100 to `POST /api/memory/events` (5 s each), deletes only what came back 202, backs off 1 s, 2 s, 4 s … up to
+5 min while the API is down (the state is `bo:state`, so it survives a restart), and sets aside as `dead:<ulid>` an event
+the API refuses (400, 413, 422; the batch is split to find it) or a file that isn't a valid event. An entry it can't read
+at all (a folder, no permission) is passed over and left in place, so it never stops the flush. One flusher at a time: a promise
+in the process, `flush.lock` in the plugin's folder across processes (taken over after a minute). What's captured:
+
+| Source                                               | Event                                                                           |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `chat.message`: the user's text parts, not synthetic | `prompt`, `{ role: "user", text, messageID }`: the only kind that can be active |
+| `message.part.updated` text + `message.updated` done | `assistant`, `{ role: "assistant", text, messageID }`, once per message         |
+| the same, for a compaction's summary message         | `event`, `{ type: "compact_summary", text }`                                    |
+| `tool.execute.after` (called only on success)        | `tool`, `{ tool, status: "ok", callID }`: never the arguments or the output     |
+| a tool part in state `error` on the event stream     | `tool`, `{ tool, status: "error", callID }`                                     |
+| `session.created`, `session.compacted`               | `session`, `{ event: "start" \| "compacted" }`                                  |
+| `session.error`                                      | `session`, `{ event: "error", error: <its name> }`: never its message           |
+
+Text parts from a user message on the stream, synthetic parts (recall's) and ignored parts are never taken for the
+model's words.
+
 **Tests.** `test/host.ts` is a fake OpenCode host: it loads the module with OpenCode's own checks and calls the hooks
 the way OpenCode's code does (including the system array's join), against `test/fake-api.ts`, a stand-in API on a real
 port. The acceptance tests live beside it. A real `opencode` runs only through the team's sandbox
