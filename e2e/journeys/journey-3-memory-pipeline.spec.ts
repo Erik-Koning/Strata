@@ -170,17 +170,26 @@ test("the jobs turn a session's events into one trusted convention, a candidate 
     await expect(page.getByRole("listitem").filter({ hasText: run })).toHaveCount(2);
 
     // Recalled for a related question, through the API a client calls, by its embedding: the kept phrasing only, and
-    // neither the superseded one nor the candidate.
-    const recalled = await api.post("recall", {
-      sessionID: `${run}-next`,
-      scope: { project: PROJECT },
-      query: `What do we run before a ${run} deploy?`,
-      k: 6,
-    });
-    expect(recalled.status(), await recalled.text()).toBe(200);
-    const texts = ((await recalled.json()) as { memories: { text: string }[] }).memories.map((m) => m.text);
-    expect(texts.filter((t) => t.includes(`${run} schema check`))).toEqual([keptText]);
-    expect(texts).not.toContain(fact);
+    // neither the superseded one nor the candidate. Recall searches the vector index, and atlas-local's search index
+    // trails the collection by about a second (.a6g/notes.md): for that long after the dedupe it still serves the
+    // superseded phrasing as active, though the page, which reads the collection, already shows one. So this asks until
+    // the index has caught up with what the page showed, and then expects exactly the kept phrasing.
+    const recallTexts = async (): Promise<string[]> => {
+      const recalled = await api.post("recall", {
+        sessionID: `${run}-next`,
+        scope: { project: PROJECT },
+        query: `What do we run before a ${run} deploy?`,
+        k: 6,
+      });
+      expect(recalled.status(), await recalled.text()).toBe(200);
+      return ((await recalled.json()) as { memories: { text: string }[] }).memories.map((m) => m.text);
+    };
+    await expect
+      .poll(async () => (await recallTexts()).filter((t) => t.includes(`${run} schema check`)), {
+        message: "recall of the schema check, once the vector index has caught up with the dedupe's supersede",
+      })
+      .toEqual([keptText]);
+    expect(await recallTexts()).not.toContain(fact);
 
     // The audit log says what the jobs did to this person's memory: the session summarized, the rephrasing superseded.
     await page.goto("/audit");
