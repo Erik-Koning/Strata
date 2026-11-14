@@ -204,4 +204,20 @@ describe("forget", () => {
     expect(await textOf(accented)).toBe("Au cinéma salle is closed.");
     expect(await textOf(plain)).toBe(`Oui, ${FORGOTTEN}`);
   });
+
+  it("takes the longer of two overlapping memories whole when both are forgotten together", async () => {
+    await say("s-a", "Remember that the blue box.");
+    await say("s-b", "Remember that we deploy staging from the blue box on fridays.");
+    const repeat = await say("s-c", "Note: we deploy staging from the blue box on fridays. Also the blue box!");
+    const short = await memories().findOne({ text: "The blue box." });
+    const long = await memories().findOne({ text: "We deploy staging from the blue box on fridays." });
+    expect(short?._id.getTimestamp().getTime()).toBeLessThanOrEqual(long?._id.getTimestamp().getTime() ?? 0);
+    const ids = [short?._id.toHexString() ?? "", long?._id.toHexString() ?? ""];
+    expect(ids).not.toContain("");
+
+    await forget({ actor, owner: { org: "default", user: "lin" }, ids, dryRun: false });
+    const text = await textOf(repeat);
+    expect(text).toBe(`Note: ${FORGOTTEN} Also ${FORGOTTEN}`);
+    for (const word of ["deploy", "staging", "fridays", "blue box"]) expect(text).not.toContain(word);
+  });
 });

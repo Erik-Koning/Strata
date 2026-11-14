@@ -95,9 +95,9 @@ async function repeats(
   deleted: string[],
 ): Promise<{ rewrites: AnyBulkWriteOperation<EventDoc>[]; rewritten: string[] }> {
   const matchers = targets
-    .map((t) => ({ project: t.scope.project, key: t.textKey, re: phrase(t.text) }))
-    .filter((m): m is { project: string; key: string; re: Phrase } => Boolean(m.re))
-    .sort((a, b) => b.key.length - a.key.length);
+    .map((t) => ({ project: t.scope.project, key: t.textKey, size: normalize(t.text).length, re: phrase(t.text) }))
+    .filter((m): m is { project: string; key: string; size: number; re: Phrase } => Boolean(m.re))
+    .sort((a, b) => b.size - a.size);
   if (!matchers.length) return { rewrites: [], rewritten: [] };
   const mine = { "scope.org": owner.org, "scope.user": owner.user };
   const named = targets.flatMap((t) => [t.provenance?.sessionID, ...(t.alsoSeenIn ?? [])]);
