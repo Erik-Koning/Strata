@@ -214,20 +214,27 @@ operator's own.
 ### The OpenCode sandbox
 
 `scripts/oc-sandbox.sh <opencode arguments>` runs a real `opencode` with this repository's plugin loaded, against the
-team's app and a stub model provider, with every file OpenCode keeps under `.a6g/run/opencode/` in the current
-worktree (git ignores it). It never reads the operator's own OpenCode data, config, sessions or provider keys: the four
-XDG homes (`XDG_DATA_HOME`, `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME`) point under `.a6g/run/opencode/`,
-and any `OPENCODE_CONFIG*`, `OPENCODE_DB`, `OPENCODE_AUTH_CONTENT` or `OPENCODE_API_KEY` in the caller's shell is
-dropped. A bare `opencode` is refused by the team's guard for the same reason.
+team's app and a stub model provider, with every file OpenCode keeps or reads under `.a6g/run/opencode/` in the current
+worktree (git ignores it). It never reads the operator's own OpenCode data, config, sessions, provider keys, global
+Claude Code instructions or skills. `opencode` starts from an empty environment (`env -i`) with an allowlist: the four
+XDG homes (`XDG_DATA_HOME`, `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME`) under `.a6g/run/opencode/`; `HOME`
+and `OPENCODE_TEST_HOME` at `.a6g/run/opencode/home` (opencode 1.19.5 also reads `~/.opencode` as a config directory,
+`~/.claude/CLAUDE.md` into every system prompt, `~/.claude/skills`, `~/.agents/skills` and `~/.gitconfig`, all relative
+to that home); `OPENCODE_TEST_MANAGED_CONFIG_DIR` at `.a6g/run/opencode/managed` in place of
+`/Library/Application Support/opencode`; `TMPDIR`; `OPENCODE_DISABLE_CLAUDE_CODE=1` and
+`OPENCODE_DISABLE_EXTERNAL_SKILLS=1` on top; `PATH`, the terminal's settings and `MEMORY_*`. Nothing else from the
+caller's shell reaches it: no provider key, no `OPENCODE_CONFIG*`, `OPENCODE_DB` or `OPENCODE_API_KEY`. A bare
+`opencode` is refused by the team's guard for the same reason. `scripts/test/oc-sandbox.test.ts` runs the script
+against a fake binary that prints its environment and holds it to this list.
 
-| Piece                                               | What                                                                                                                                                                                                                      |
-| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `.a6g/run/opencode/tool/`                           | `opencode-ai` from npm, installed on first use and pinned to the plugin's `@opencode-ai/plugin` version (1.19.5), so the host matches the API                                                                             |
-| `.a6g/run/opencode/config/opencode/opencode.json`   | Written on every run: one provider, `stub`, `@ai-sdk/openai-compatible` at `http://127.0.0.1:9318/v1`; `model` and `small_model` `stub/stub-1`; sharing and auto-update off                                               |
-| `.opencode/opencode.json` (the repository's)        | Loads the plugin from `./plugins/memory`, as it would for anyone who clones the repository                                                                                                                                |
-| `scripts/stub-provider.ts`                          | The stub provider, bound to 127.0.0.1 only (`pnpm sandbox:stub` runs it alone; `STUB_PORT` changes the port). The script starts it if nothing listens on 9318 and stops it afterwards (`OC_SANDBOX_KEEP_STUB=1` keeps it) |
-| `.a6g/run/opencode/stub/requests.jsonl`             | The stub's record: for every request, the system messages' text in order, every message's text, the tool names offered, and the reply. Also `GET /_stub/requests` while it runs, `DELETE` to clear                        |
-| `.a6g/run/opencode/data/strata/opencode/<project>/` | The plugin's own store (the outbox, frozen blocks), beside OpenCode's data, as for any user                                                                                                                               |
+| Piece                                               | What                                                                                                                                                                                                                                                                                                                                                                                               |
+| --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `.a6g/run/opencode/tool/`                           | `opencode-ai` from npm, installed on first use and pinned to the plugin's `@opencode-ai/plugin` version (1.19.5), so the host matches the API                                                                                                                                                                                                                                                      |
+| `.a6g/run/opencode/config/opencode/opencode.json`   | Written on every run: one provider, `stub`, `@ai-sdk/openai-compatible` at `http://127.0.0.1:9318/v1`; `model` and `small_model` `stub/stub-1`; sharing and auto-update off                                                                                                                                                                                                                        |
+| `.opencode/opencode.json` (the repository's)        | Loads the plugin from `./plugins/memory`, as it would for anyone who clones the repository                                                                                                                                                                                                                                                                                                         |
+| `scripts/stub-provider.ts`                          | The stub provider, bound to 127.0.0.1 only and answering only a `Host` that names this machine (421 otherwise, against DNS rebinding); `pnpm sandbox:stub` runs it alone, `STUB_PORT` changes the port. The script starts it if nothing listens on the port, checks `/_stub/health` before trusting whatever does listen, and stops what it started afterwards (`OC_SANDBOX_KEEP_STUB=1` keeps it) |
+| `.a6g/run/opencode/stub/requests.jsonl`             | The stub's record: for every request, the system messages' text in order, every message's text, the tool names offered, and the reply. Also `GET /_stub/requests` while it runs, `DELETE` to clear                                                                                                                                                                                                 |
+| `.a6g/run/opencode/data/strata/opencode/<project>/` | The plugin's own store (the outbox, frozen blocks), beside OpenCode's data, as for any user                                                                                                                                                                                                                                                                                                        |
 
 The plugin's settings come from the environment, as they do for a real user: `MEMORY_API_URL` and `MEMORY_API_TOKEN`
 are taken from the team's `app.env` (`A6G_APP_ENV` names another file; values already in the caller's shell win), read
@@ -244,7 +251,9 @@ keeps to the requests that carry tools. Flags that keep the run offline and self
 `OPENCODE_DISABLE_DEFAULT_PLUGINS` (the bundled auth plugins would be fetched from npm), `OPENCODE_DISABLE_MODELS_FETCH`
 (the binary carries its models snapshot) and `OPENCODE_DISABLE_LSP_DOWNLOAD`. Proven on 2026-11-14:
 `scripts/oc-sandbox.sh run "hello"` answered `stub: hello`, and with the token the plugin registered and made its store
-for the run's project.
+for the run's project; run with a caller `HOME` holding a marker `.claude/CLAUDE.md`, a marker skill and a `.opencode/
+opencode.json` with marker instructions, `echo-system` returned a system prompt with none of them, and the stub's
+record held none either (the plugin's tools were offered as usual).
 
 ## Running it
 

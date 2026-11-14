@@ -11,15 +11,25 @@
 # What it sets up, once:
 #   .a6g/run/opencode/tool/            opencode-ai, pinned to the plugin's @opencode-ai/plugin version, from npm
 #   .a6g/run/opencode/{data,config,state,cache}/   XDG_DATA_HOME, XDG_CONFIG_HOME, XDG_STATE_HOME, XDG_CACHE_HOME
+#   .a6g/run/opencode/home/            HOME and OPENCODE_TEST_HOME: opencode's home-relative reads (~/.opencode,
+#                                      ~/.claude/CLAUDE.md, ~/.claude/skills, ~/.agents/skills, ~/.gitconfig) land here
+#   .a6g/run/opencode/managed/         OPENCODE_TEST_MANAGED_CONFIG_DIR, in place of /Library/Application Support/opencode
+#   .a6g/run/opencode/tmp/             TMPDIR
 #   .a6g/run/opencode/config/opencode/opencode.json  the only provider: "stub" at 127.0.0.1:9318, model stub/stub-1
 #   .a6g/run/opencode/stub/requests.jsonl           every request the stub provider received (its record)
+#
+# opencode starts from an empty environment (env -i) with an allowlist: PATH, the terminal's settings, the directories
+# above, the OPENCODE_DISABLE_* flags, and MEMORY_*. Nothing else from the caller's shell reaches it, so no provider key
+# the caller holds can be used, and no OPENCODE_* setting can point it at other directories.
 #
 # The plugin reads MEMORY_API_URL and MEMORY_API_TOKEN from the environment. Both come from the team's app.env
 # (.a6g/run/env/app.env in the team's checkout; A6G_APP_ENV names another file), unless already set in the caller's
 # environment. The token is never printed, logged or passed on a command line: it goes to opencode in its environment.
 # MEMORY_PROJECT defaults to A6G_NAMESPACE when that's set, so a run's memory stays in its own project.
 #
-# Settings: STUB_PORT (9318), OC_SANDBOX_KEEP_STUB=1 leaves a stub this script started running.
+# Settings: STUB_PORT (9318), OC_SANDBOX_KEEP_STUB=1 leaves a stub this script started running, OPENCODE_LOG_LEVEL and
+# OPENCODE_PRINT_LOGS pass through for debugging. OC_SANDBOX_BIN names another opencode binary and skips the install
+# (the script's own test runs a fake one that prints its environment).
 set -euo pipefail
 set +x # a trace would print the environment, token included
 umask 077
@@ -61,7 +71,8 @@ RUN="$ROOT/.a6g/run/opencode"
 TOOL="$RUN/tool"
 STUB_PORT="${STUB_PORT:-9318}"
 STUB_URL="http://127.0.0.1:$STUB_PORT"
-mkdir -p "$RUN/data" "$RUN/config/opencode" "$RUN/state" "$RUN/cache" "$RUN/stub" "$TOOL"
+mkdir -p "$RUN/data" "$RUN/config/opencode" "$RUN/state" "$RUN/cache" "$RUN/stub" "$RUN/home" "$RUN/managed" \
+  "$RUN/tmp" "$TOOL"
 
 # node and npm, where the gate finds them.
 if ! command -v node >/dev/null 2>&1; then
@@ -73,10 +84,21 @@ command -v node >/dev/null 2>&1 || die "node isn't on PATH"
 
 # --- the stub provider -------------------------------------------------------------------------------------------
 listening() { (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
+# True only when what listens on the port is this repository's stub provider: anything else there (another server
+# that happened to take 9318) must not be handed the plugin's prompts.
+stub_healthy() {
+  node -e '
+    const t = setTimeout(() => process.exit(1), 2000);
+    fetch(process.argv[1] + "/_stub/health").then((r) => r.json()).then((b) => {
+      clearTimeout(t); process.exit(b && b.ok === true && b.model === "stub-1" ? 0 : 1);
+    }).catch(() => process.exit(1));
+  ' "$1" 2>/dev/null
+}
 
 STUB_PID=""
 start_stub() {
   if listening "$STUB_PORT"; then
+    stub_healthy "$STUB_URL" || die "something that isn't the stub provider listens on $STUB_URL; stop it or set STUB_PORT"
     say "stub provider already listening on $STUB_URL"
     return
   fi
@@ -88,6 +110,7 @@ start_stub() {
     sleep 0.1
   done
   listening "$STUB_PORT" || die "the stub provider didn't start; see $RUN/stub/stub.log"
+  stub_healthy "$STUB_URL" || die "what started on $STUB_URL doesn't answer as the stub provider; see $RUN/stub/stub.log"
   say "stub provider started on $STUB_URL (record: $RUN/stub/requests.jsonl)"
 }
 stop_stub() {
@@ -114,7 +137,10 @@ Linux-x86_64) PLATFORM=opencode-linux-x64 ;;
 esac
 BIN="$TOOL/node_modules/$PLATFORM/bin/opencode"
 installed_version() { node -e 'try{console.log(require(process.argv[1]).version)}catch{console.log("")}' "$TOOL/node_modules/opencode-ai/package.json" 2>/dev/null; }
-if [ ! -x "$BIN" ] || [ "$(installed_version)" != "$OPENCODE_VERSION" ]; then
+if [ -n "${OC_SANDBOX_BIN:-}" ]; then
+  [ -x "$OC_SANDBOX_BIN" ] || die "OC_SANDBOX_BIN=$OC_SANDBOX_BIN isn't executable"
+  BIN="$OC_SANDBOX_BIN"
+elif [ ! -x "$BIN" ] || [ "$(installed_version)" != "$OPENCODE_VERSION" ]; then
   say "installing opencode-ai@$OPENCODE_VERSION into $TOOL (once)"
   [ -f "$TOOL/package.json" ] || echo '{"name":"strata-opencode-sandbox-tool","private":true}' >"$TOOL/package.json"
   (cd "$TOOL" && npm install --no-audit --no-fund --no-package-lock --ignore-scripts --save-exact "opencode-ai@$OPENCODE_VERSION" >>"$RUN/install.log" 2>&1) ||
@@ -181,16 +207,34 @@ fi
 start_stub
 trap stop_stub EXIT INT TERM
 
-# Everything OpenCode keeps goes under $RUN; the operator's OpenCode settings can't reach in, since any
-# OPENCODE_CONFIG* in the caller's environment is dropped. No auto-update, no default plugins (they'd be fetched
-# from npm and want accounts), no models.dev fetch (the binary carries its snapshot), no LSP downloads.
+# Everything OpenCode keeps or reads goes under $RUN. opencode starts from an empty environment: the four XDG homes, a
+# HOME of its own (opencode also reads ~/.opencode as a config directory, ~/.claude/CLAUDE.md into every system
+# prompt, ~/.claude/skills and ~/.agents/skills; OPENCODE_TEST_HOME is checked before HOME), a managed-config
+# directory of its own (in place of /Library/Application Support/opencode), and TMPDIR. The Claude Code reads and
+# external skills are switched off as well, so the sandbox is the same on a machine where those flags change.
+# Nothing else from the caller's shell gets through: no provider key, no OPENCODE_* setting that could point it
+# elsewhere. No auto-update, no default plugins (they'd be fetched from npm and want accounts), no models.dev fetch
+# (the binary carries its snapshot), no LSP downloads.
+sandbox_env=(
+  "PATH=$PATH"
+  "HOME=$RUN/home"
+  "TMPDIR=$RUN/tmp"
+  "XDG_DATA_HOME=$RUN/data" "XDG_CONFIG_HOME=$RUN/config" "XDG_STATE_HOME=$RUN/state" "XDG_CACHE_HOME=$RUN/cache"
+  "OPENCODE_TEST_HOME=$RUN/home"
+  "OPENCODE_TEST_MANAGED_CONFIG_DIR=$RUN/managed"
+  OPENCODE_DISABLE_CLAUDE_CODE=1 OPENCODE_DISABLE_EXTERNAL_SKILLS=1
+  OPENCODE_DISABLE_AUTOUPDATE=1 OPENCODE_DISABLE_DEFAULT_PLUGINS=1 OPENCODE_DISABLE_MODELS_FETCH=1
+  OPENCODE_DISABLE_LSP_DOWNLOAD=1 OPENCODE_DISABLE_TERMINAL_TITLE=1 DO_NOT_TRACK=1
+)
+# The terminal's own settings, the plugin's settings, and two debugging flags: passed only when the caller set them.
+for name in TERM COLORTERM LANG LC_ALL LC_CTYPE NO_COLOR FORCE_COLOR CI USER LOGNAME SHELL \
+  MEMORY_API_URL MEMORY_API_TOKEN MEMORY_PROJECT MEMORY_HOME OPENCODE_LOG_LEVEL OPENCODE_PRINT_LOGS; do
+  if [ -n "${!name:-}" ]; then
+    sandbox_env+=("$name=${!name}")
+  fi
+done
 set +e
-env -u OPENCODE_CONFIG -u OPENCODE_CONFIG_CONTENT -u OPENCODE_CONFIG_DIR -u OPENCODE_TUI_CONFIG -u OPENCODE_DB \
-  -u OPENCODE_AUTH_CONTENT -u OPENCODE_API_KEY \
-  XDG_DATA_HOME="$RUN/data" XDG_CONFIG_HOME="$RUN/config" XDG_STATE_HOME="$RUN/state" XDG_CACHE_HOME="$RUN/cache" \
-  OPENCODE_DISABLE_AUTOUPDATE=1 OPENCODE_DISABLE_DEFAULT_PLUGINS=1 OPENCODE_DISABLE_MODELS_FETCH=1 \
-  OPENCODE_DISABLE_LSP_DOWNLOAD=1 OPENCODE_DISABLE_TERMINAL_TITLE=1 DO_NOT_TRACK=1 \
-  "$BIN" "$@"
+env -i "${sandbox_env[@]}" "$BIN" "$@"
 status=$?
 set -e
 exit $status
