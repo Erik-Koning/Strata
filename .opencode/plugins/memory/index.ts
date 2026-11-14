@@ -9,7 +9,7 @@
 // This file only registers. Each hook calls into its own module, and every call goes through `guarded`, so a bug in
 // one of them can never stop a session: the hook logs and returns as if the plugin weren't there.
 import type { Hooks, Plugin, PluginInput, PluginModule, PluginOptions } from "@opencode-ai/plugin";
-import { makeApi } from "./api.ts";
+import { type ApiFailure, makeApi } from "./api.ts";
 import { makeCompaction } from "./compaction.ts";
 import { loadConfig } from "./config.ts";
 import type { Log, MemoryContext } from "./context.ts";
@@ -54,7 +54,8 @@ function guarded<Args extends unknown[]>(
 }
 
 // The server, with the environment it reads made explicit so the tests can hand it their own.
-export function makeServer(env: Env = process.env): Plugin {
+// `timing` lets the tests run the flush timer faster than OpenCode would.
+export function makeServer(env: Env = process.env, timing: { flushMs?: number } = {}): Plugin {
   return async (input: PluginInput, options?: PluginOptions): Promise<Hooks> => {
     const log = makeLog(input.client);
     const config = loadConfig(env, input.worktree || input.directory, options ?? {});
@@ -65,17 +66,24 @@ export function makeServer(env: Env = process.env): Plugin {
       );
       return {};
     }
+    // The outbox needs to know why a send failed (refused, or down); it's made after the API, so it's told through this.
+    let onFailure: (failure: ApiFailure) => void = () => undefined;
     const api = makeApi(config, {
-      onFailure: ({ path, status, message }) => log("warn", `Strata API ${path}: ${message}`, { status }),
+      onFailure: (failure) => {
+        log("warn", `Strata API ${failure.path}: ${failure.message}`, { status: failure.status });
+        onFailure(failure);
+      },
     });
     const ctx: MemoryContext = { config, api, store: openStore(config.home), client: input.client, log };
 
     const outbox = makeOutbox(ctx);
+    onFailure = (failure) => outbox.onApiFailure(failure);
     const freeze = makeFreeze(ctx);
     const recall = makeRecall(ctx, freeze);
     const compaction = makeCompaction(ctx, outbox, freeze);
 
-    const timer = setInterval(() => void outbox.flush().catch(() => undefined), FLUSH_MS);
+    // The flush runs on its own timer, never inside a hook, so no turn waits on it. unref: it never keeps OpenCode up.
+    const timer = setInterval(() => void outbox.flush().catch(() => undefined), timing.flushMs ?? FLUSH_MS);
     timer.unref?.();
 
     return {
@@ -99,7 +107,7 @@ export function makeServer(env: Env = process.env): Plugin {
       tool: makeTools(ctx),
       dispose: guarded(log, "dispose", async () => {
         clearInterval(timer);
-        await outbox.flush();
+        // The last flush, with a deadline (outbox.ts); what's left is sent at the next start.
         await outbox.dispose();
       }),
     };

@@ -15,14 +15,14 @@ One deployable (`apps/web`) and one database. Only the API touches MongoDB. Both
 
 ## The data
 
-| Collection                                   | What                                                                                    | Key indexes                                     |
-| -------------------------------------------- | --------------------------------------------------------------------------------------- | ----------------------------------------------- |
-| `memory_events`                              | Raw capture, redacted on the way in; expires after 30 days                              | `id` unique (the idempotency key), TTL          |
-| `memories`                                   | `scope{org,project,user}`, kind, text, embedding, provenance, trust, confidence, status | scope+status, text index, vector index, textKey |
-| `memory_summaries`                           | Rollups made at a compaction, with the `sourceIds` they came from                       | sessionID, sourceIds                            |
-| `memory_audit`                               | Who saved, forgot, compressed, made or revoked what                                     | ts                                              |
-| `api_keys`                                   | A person's keys: name, prefix, SHA-256 only, last used, last client                     | hash unique                                     |
-| `user`, `session`, `account`, `verification` | Better Auth                                                                             | Better Auth's own                               |
+| Collection                                   | What                                                                                      | Key indexes                                     |
+| -------------------------------------------- | ----------------------------------------------------------------------------------------- | ----------------------------------------------- |
+| `memory_events`                              | Raw capture, redacted on the way in; expires after 30 days                                | `id` unique (the idempotency key), TTL          |
+| `memories`                                   | `scope{org,project,user}`, kind, text, embedding, provenance, trust, confidence, status   | scope+status, text index, vector index, textKey |
+| `memory_summaries`                           | Rollups (at a compaction, or by the summarize stage), with the `sourceIds` they came from | sessionID, sourceIds                            |
+| `memory_audit`                               | Who saved, forgot, compressed, made or revoked what                                       | ts                                              |
+| `api_keys`                                   | A person's keys: name, prefix, SHA-256 only, last used, last client                       | hash unique                                     |
+| `user`, `session`, `account`, `verification` | Better Auth                                                                               | Better Auth's own                               |
 
 The vector index (`memories_embedding`) is an Atlas Search index filtered on `scope.org`, `scope.project`,
 `scope.user` and `status`. `pnpm db:indexes` creates everything and waits until the vector index is queryable.
@@ -47,7 +47,8 @@ Recall uses it where it's ready and the text index otherwise.
    convention, a decision or a fact to remember becomes a memory. What the user said in their own turn is `active`
    and `explicit`. Anything else is a `candidate` (`inferred`) until a person keeps it.
 3. Duplicates are caught by `textKey`, a hash of the normalized text within a scope.
-4. `memory_save` and "Add a memory" make `active`, `explicit` memories directly.
+4. `memory_save` and "Add a memory" make `active`, `explicit` memories directly (in OpenCode, `memory_save` only after
+   the person says yes to its permission prompt).
 
 The jobs runner (`server/jobs/`) runs the stages in the brief's order (extract > dedupe > embed > summarize > score >
 policy), one file each, under a lock, recording each run in `job_runs` and what it changed in the audit log.
@@ -74,8 +75,43 @@ log.
   provider's is embedded again, 64 texts a call. `addMemory` embeds as it makes a memory, so this catches a provider
   change; a memory waiting for it is deduped on the run after.
 
-Still to build: summarize, score and policy (#16), which fill the runner's placeholder stages, and the real AI
-providers behind `server/ai/provider.ts` (each with its own `duplicateCosine`).
+- **Summarize** (`jobs/summarize.ts`): a session's prompts and replies that no summary covers yet (`summarizedAt`),
+  once extract has read them, are rolled up when there are 12, or 4 after 30 quiet minutes, up to 200 a summary.
+  `sourceIds` names the events and every memory the session made or repeated (its `provenance.sessionID`, or the
+  session in `alsoSeenIn`), so forgetting any of them removes the summary, even when the words first became a memory
+  in another session or an earlier stretch of this one. A compaction
+  marks the events it covered, so they aren't rolled up again; `sourceKey` (a hash of the events) makes one summary
+  even when a run dies before marking them. Audited as `memory.summarize`.
+- **Score** (`jobs/score.ts`): each live memory's trust and confidence from plain rules, never its text or status.
+  Start: asked for (memory_save, "Add a memory") 0.9, the user's own words 0.8, observed 0.6, inferred 0.4; +0.05 for
+  each other session that said it (in the same words, `alsoSeenIn`, which `addMemory` records; or in other words, a
+  memory dedupe superseded with it), up to +0.15; −0.05 for each 90 days since `updatedAt`, up to −0.2; a candidate at
+  most 0.6. An inferred memory said in three sessions becomes `observed`; trust never goes down. Scored again when it
+  changes, and once a day for recency (`scoredAt`).
+- **Policy** (`jobs/policy.ts`, decision d3): `expiresAt` from `updatedAt` (last made, said again, kept or changed)
+  by kind and trust, in days:
+
+  |            | explicit | observed | inferred |
+  | ---------- | -------- | -------- | -------- |
+  | preference | 730      | 365      | 30       |
+  | convention | 730      | 365      | 30       |
+  | decision   | 365      | 180      | 30       |
+  | fact       | 180      | 90       | 30       |
+  | summary    | 90       | 60       | 30       |
+
+  A candidate lives at most 90 days. A live memory past its expiry is archived, and a superseded one 30 days after it
+  was superseded; never deleted, each audited (`memory.archive`, with why). Keep on an archived memory starts it over.
+
+**Only user-turn content becomes active without a person.** Extract makes what the user said in their own turn
+active; memory_save, "Add a memory" and Keep are a person's actions. No stage sets a memory active:
+`test/jobs-policy.db.test.ts` runs the whole pipeline over every other kind of event, repeated across sessions, as
+months pass, and holds it to that.
+
+An event extract fails on is tried on the next runs and, after three, marked read with `extractFailedAt` (the detail in
+the server log), so it never stops the rest. A run still marked `running` when the next starts died; the next marks it
+`failed` and `abandoned`.
+
+Still to build: the real AI providers behind `server/ai/provider.ts` (each with its own `duplicateCosine`).
 
 ## The Claude Code client, and the cache
 
@@ -168,6 +204,18 @@ What each hook means for the cache rules, as OpenCode's code calls it:
 - **Tools.** `args` is a zod raw shape made with `tool.schema` (the plugin package's own zod 4.1.8, not the contracts');
   `execute(args, context)` gets `{ sessionID, messageID, agent, directory, worktree, abort, metadata(), ask() }` and
   returns a string or `{ title?, output, metadata?, attachments? }`. The tool list is fixed at load.
+  `tools.ts` registers `memory_search` (recall, `k` 1–20, default 6), `memory_save` (save; `kind` one of preference,
+  fact, decision, convention, default fact) and `memory_forget` (ids or a query, `dryRun` first, then for real), as the
+  Claude Code MCP server does. Each is one API call (5 s), redacts what it sends, keeps no state, and answers a failure
+  with a sentence ("Strata didn't answer, so nothing was saved…"), never a throw.
+  A person says yes before anything is kept or removed: `memory_save` and a real (not dry-run) `memory_forget` call
+  `context.ask({ permission: "memory_save" | "memory_forget", … })` first, as the Claude Code client's MCP permission
+  prompt does. In 1.19.5, `Permission.ask` checks the agent's rules (the last match wins): the built-in agents start
+  from `"*": "allow"`, so the prompt comes from `.opencode/opencode.json`'s `permission: { memory_save: "ask",
+  memory_forget: "ask" }`, merged last. A refusal rejects with `PermissionRejectedError`; the tool lets it through, so
+  no request goes out and OpenCode stops the turn as it does for any refused tool. Search and forget's dry run list
+  memories one per line inside `<memories>`, whitespace collapsed and cut at 600 characters as `render.ts` does, and
+  say the lines are data, so a stored memory can't forge a line (and steer a forget to other ids).
 - **Events.** `MSG_TYPES` is `message.updated`, `message.part.updated`, `session.created`, `session.idle`,
   `session.compacted`, `session.error` (from the SDK's `Event` union).
 - **Timeouts.** OpenCode puts none on a hook: each is awaited in line (a slow `tool.execute.after` slows the tool, a slow
@@ -183,6 +231,30 @@ client, a logger) and wires each hook to its module, so the tasks after it each 
 opencode.json can't choose where the token goes; the address must be https, or plain http to this machine), never
 follows a redirect (one fails open, so the body never reaches another host), sends the bearer token and
 `x-memory-client: opencode/<version>`, and never throws: a failure is `null` or `[]`. Without both settings the plugin registers nothing.
+
+**Capture and the outbox** (`outbox.ts`, the Claude Code client's design). Each event is redacted (the contracts'
+`redactDeep`), checked against `MemoryEvent`, and written to the store as `ob:<ulid>`; the ulid is its id and its
+idempotency key. Nothing touches the network on a turn's path: the flush runs on a 5 s timer (unref'd), unawaited when a
+session goes idle, and at `dispose` (backoff or not, and at most 3 s in all, a flush already under way included; what's
+left goes at the next start). It sends
+batches of 100 to `POST /api/memory/events` (5 s each), deletes only what came back 202, backs off 1 s, 2 s, 4 s … up to
+5 min while the API is down (the state is `bo:state`, so it survives a restart), and sets aside as `dead:<ulid>` an event
+the API refuses (400, 413, 422; the batch is split to find it) or a file that isn't a valid event. An entry it can't read
+at all (a folder, no permission) is passed over and left in place, so it never stops the flush. One flusher at a time: a promise
+in the process, `flush.lock` in the plugin's folder across processes (taken over after a minute). What's captured:
+
+| Source                                               | Event                                                                           |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `chat.message`: the user's text parts, not synthetic | `prompt`, `{ role: "user", text, messageID }`: the only kind that can be active |
+| `message.part.updated` text + `message.updated` done | `assistant`, `{ role: "assistant", text, messageID }`, once per message         |
+| the same, for a compaction's summary message         | `event`, `{ type: "compact_summary", text }`                                    |
+| `tool.execute.after` (called only on success)        | `tool`, `{ tool, status: "ok", callID }`: never the arguments or the output     |
+| a tool part in state `error` on the event stream     | `tool`, `{ tool, status: "error", callID }`                                     |
+| `session.created`, `session.compacted`               | `session`, `{ event: "start" \| "compacted" }`                                  |
+| `session.error`                                      | `session`, `{ event: "error", error: <its name> }`: never its message           |
+
+Text parts from a user message on the stream, synthetic parts (recall's) and ignored parts are never taken for the
+model's words.
 
 **Tests.** `test/host.ts` is a fake OpenCode host: it loads the module with OpenCode's own checks and calls the hooks
 the way OpenCode's code does (including the system array's join), against `test/fake-api.ts`, a stand-in API on a real
