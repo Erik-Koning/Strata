@@ -18,10 +18,10 @@
 #   .a6g/run/opencode/config/opencode/opencode.json  the only provider: "stub" at 127.0.0.1:9318, model stub/stub-1
 #   .a6g/run/opencode/stub/requests.jsonl           every request the stub provider received (its record)
 #
-# opencode starts from an emptied environment with an allowlist: PATH, the terminal's settings, the directories above,
-# the OPENCODE_DISABLE_* flags, and MEMORY_*. Nothing else from the caller's shell reaches it, so no provider key the
-# caller holds can be used, and no OPENCODE_* setting can point it at other directories. The emptying is done in the
-# shell itself (unset, export, exec), not with `env -i`, which would put every value on a command line.
+# opencode starts from an EMPTY environment (bash's `exec -c`) and gets exactly an allowlist: PATH, the terminal's
+# settings, the directories above, the OPENCODE_DISABLE_* flags, and MEMORY_*, handed over a pipe, never on a command
+# line (`env -i NAME=value` would put every value there). Nothing else from the caller's shell reaches it: no provider
+# key, no OPENCODE_* setting that could point it at other directories, no exported function, no SHELLOPTS.
 #
 # The plugin reads MEMORY_API_URL and MEMORY_API_TOKEN from the environment. Both come from the team's app.env
 # (.a6g/run/env/app.env in the team's checkout; A6G_APP_ENV names another file), unless already set in the caller's
@@ -30,7 +30,8 @@
 #
 # Settings: STUB_PORT (9318), OC_SANDBOX_KEEP_STUB=1 leaves a stub this script started running, OPENCODE_LOG_LEVEL and
 # OPENCODE_PRINT_LOGS pass through for debugging. OC_SANDBOX_BIN names another opencode binary and skips the install
-# (the script's own test runs a fake one that prints its environment).
+# (the script's own test runs a fake one that prints its environment). OC_SANDBOX_RUN moves the whole .a6g/run/opencode
+# folder: an absolute path inside this checkout or the system temp folder, anything else is refused.
 set -euo pipefail
 set +x # a trace would print the environment, token included
 umask 077
@@ -68,7 +69,39 @@ find_env_file() {
 }
 ENV_FILE="$(find_env_file)"
 
-RUN="$ROOT/.a6g/run/opencode"
+# The real path of a directory that may not exist yet: its nearest existing ancestor resolved (symlinks included),
+# plus the rest. `..` and `.` components are refused before this is called, so the rest can't climb back out.
+real_dir() {
+  local path="$1" rest=""
+  while [ ! -d "$path" ]; do
+    rest="/$(basename "$path")$rest"
+    path="$(dirname "$path")"
+  done
+  printf '%s%s\n' "$(cd "$path" && pwd -P)" "$rest"
+}
+# A proper subfolder of the base: the base itself (the checkout, /tmp) is never the run folder.
+under() { case "$1" in "$2"/*) return 0 ;; esac; return 1; }
+
+# Where the sandbox keeps everything: .a6g/run/opencode under the checkout, or OC_SANDBOX_RUN (the script's test sets
+# it to a temporary folder). Every XDG home follows it, so it may only be an absolute path inside this checkout or the
+# system's temp folder (/tmp, or macOS's per-user one): never anywhere the operator's own OpenCode keeps its files.
+RUN="${OC_SANDBOX_RUN:-$ROOT/.a6g/run/opencode}"
+[ "$RUN" != / ] || die "OC_SANDBOX_RUN must not be the filesystem root"
+RUN="${RUN%/}"
+case "$RUN" in
+/?*) ;;
+*) die "OC_SANDBOX_RUN must be an absolute path (got '$RUN')" ;;
+esac
+case "/$RUN/" in
+*/../* | */./*) die "OC_SANDBOX_RUN must not contain . or .. components (got '$RUN')" ;;
+esac
+RUN="$(real_dir "$RUN")"
+run_allowed=0
+for base in "$ROOT" /tmp "$(getconf DARWIN_USER_TEMP_DIR 2>/dev/null || true)"; do
+  [ -n "$base" ] && [ -d "$base" ] || continue
+  under "$RUN" "$(real_dir "${base%/}")" && run_allowed=1 && break
+done
+[ "$run_allowed" = 1 ] || die "OC_SANDBOX_RUN must be inside the checkout ($ROOT) or the system temp folder, not that folder itself (got '$RUN')"
 TOOL="$RUN/tool"
 STUB_PORT="${STUB_PORT:-9318}"
 STUB_URL="http://127.0.0.1:$STUB_PORT"
@@ -216,9 +249,14 @@ trap stop_stub EXIT INT TERM
 # Nothing else from the caller's shell gets through: no provider key, no OPENCODE_* setting that could point it
 # elsewhere. No auto-update, no default plugins (they'd be fetched from npm and want accounts), no models.dev fetch
 # (the binary carries its snapshot), no LSP downloads.
-# The allowlist is applied in a subshell: every other exported name is unset, the sandbox's own values exported, and
-# opencode exec'd. Nothing goes through `env`, so no value (the token above all) is ever on a command line, where any
-# account on this machine could read it with ps.
+# How the allowlist is applied: a subshell exports the sandbox's own values, writes each allowlisted name that is
+# exported as NAME=value, NUL-separated, down a pipe, and runs a bash with an EMPTY environment (`exec -c`) that reads
+# the pipe, exports what it holds and execs opencode. Starting empty is what makes the allowlist exact: an `unset` loop
+# can't reach an exported function (BASH_FUNC_*), an entry whose name isn't a shell identifier, or a readonly export
+# such as SHELLOPTS (which would carry this script's strict mode into opencode); an empty environment has none of them.
+# Nothing goes through `env`, so no value (the token above all) is ever on a command line, where any account on this
+# machine could read it with ps: the inner bash's command line is code and opencode's arguments, the values are on the
+# pipe. What opencode still gets beyond the allowlist is what a shell sets on start: PWD, SHLVL and OLDPWD.
 allow=(
   PATH HOME TMPDIR XDG_DATA_HOME XDG_CONFIG_HOME XDG_STATE_HOME XDG_CACHE_HOME
   OPENCODE_TEST_HOME OPENCODE_TEST_MANAGED_CONFIG_DIR
@@ -229,21 +267,26 @@ allow=(
   TERM COLORTERM LANG LC_ALL LC_CTYPE NO_COLOR FORCE_COLOR CI USER LOGNAME SHELL
   MEMORY_API_URL MEMORY_API_TOKEN MEMORY_PROJECT MEMORY_HOME OPENCODE_LOG_LEVEL OPENCODE_PRINT_LOGS
 )
-set +e
-(
+# Each allowlisted name that is exported, as NAME=value followed by NUL (a value may hold newlines, never NUL).
+allowed_entries() {
+  local name
   for name in $(compgen -e); do
     case " ${allow[*]} " in
-    *" $name "*) ;;
-    *) unset "$name" 2>/dev/null || true ;; # a readonly export (SHELLOPTS, say) stays; it names no secret
+    *" $name "*) printf '%s=%s\0' "$name" "${!name}" ;;
     esac
   done
+}
+set +e
+(
   export HOME="$RUN/home" TMPDIR="$RUN/tmp"
   export XDG_DATA_HOME="$RUN/data" XDG_CONFIG_HOME="$RUN/config" XDG_STATE_HOME="$RUN/state" XDG_CACHE_HOME="$RUN/cache"
   export OPENCODE_TEST_HOME="$RUN/home" OPENCODE_TEST_MANAGED_CONFIG_DIR="$RUN/managed"
   export OPENCODE_DISABLE_CLAUDE_CODE=1 OPENCODE_DISABLE_EXTERNAL_SKILLS=1
   export OPENCODE_DISABLE_AUTOUPDATE=1 OPENCODE_DISABLE_DEFAULT_PLUGINS=1 OPENCODE_DISABLE_MODELS_FETCH=1
   export OPENCODE_DISABLE_LSP_DOWNLOAD=1 OPENCODE_DISABLE_TERMINAL_TITLE=1 DO_NOT_TRACK=1
-  exec "$BIN" "$@"
+  exec 3< <(allowed_entries)
+  exec -c "$BASH" -c 'while IFS= read -r -d "" entry; do export "$entry"; done <&3; exec 3<&-; exec "$@"' \
+    oc-sandbox "$BIN" "$@"
 )
 status=$?
 set -e
