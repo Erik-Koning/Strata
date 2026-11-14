@@ -124,25 +124,26 @@ export default async function MemoriesPage({ searchParams }: PageProps<"/memorie
         <span className="ml-auto self-center text-[13px] text-ink-3">{total.toLocaleString()} found</span>
       </nav>
 
-      {memoryRows.length ? (
-        <MemoryList rows={memoryRows} />
-      ) : (
-        <div className="card px-6 py-12 text-center">
-          <p className="font-semibold text-[16px]">
-            {filtered ? "Nothing matches these filters" : "Nothing remembered yet"}
-          </p>
-          <p className="mx-auto mt-1.5 max-w-md text-[14px] text-ink-3">
-            {filtered
-              ? "Try another search, or clear the filters to see everything."
-              : "Memories appear as your sessions tell Claude what to keep (“we always use pnpm here”), or when you add one above."}
-          </p>
-          {filtered ? (
-            <Link href="/memories" className="btn btn-sm mt-4">
-              Clear filters
-            </Link>
-          ) : null}
-        </div>
-      )}
+      <MemoryList
+        rows={memoryRows}
+        empty={
+          <div className="card px-6 py-12 text-center">
+            <p className="font-semibold text-[16px]">
+              {filtered ? "Nothing matches these filters" : "Nothing remembered yet"}
+            </p>
+            <p className="mx-auto mt-1.5 max-w-md text-[14px] text-ink-3">
+              {filtered
+                ? "Try another search, or clear the filters to see everything."
+                : "Memories appear as your sessions tell Claude what to keep (“we always use pnpm here”), or when you add one above."}
+            </p>
+            {filtered ? (
+              <Link href="/memories" className="btn btn-sm mt-4">
+                Clear filters
+              </Link>
+            ) : null}
+          </div>
+        }
+      />
 
       {pages > 1 ? (
         <nav aria-label="Pages" className="mt-5 flex items-center justify-between gap-3">
