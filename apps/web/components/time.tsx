@@ -2,6 +2,8 @@
 // A time as people read it ("3 h ago"), with the exact time, in the viewer's zone, on hover or focus.
 // The server doesn't know the viewer's locale or zone, so the first render (on the server and in hydration) shows
 // the same fixed UTC text on both sides; the viewer's own relative and exact times replace it after mount.
+// The time takes keyboard focus so a sighted keyboard user can see the exact time too: on :focus-visible the
+// relative text gives way to it in place (a floating tooltip would be clipped by the cards it sits in).
 import { useEffect, useState } from "react";
 
 function relative(then: number, now: number): string {
@@ -16,16 +18,10 @@ function relative(then: number, now: number): string {
   return new Date(then).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
 }
 
-const utcFormat = new Intl.DateTimeFormat("en-GB", {
-  dateStyle: "medium",
-  timeStyle: "short",
-  timeZone: "UTC",
-});
-
-/** The same text wherever it's rendered: fixed locale, UTC. */
+/** The same text wherever it's rendered: built from the date's UTC parts, so no locale data is involved. */
 export function utcText(at: string): string {
   const date = new Date(at);
-  return Number.isNaN(date.getTime()) ? at : `${utcFormat.format(date)} UTC`;
+  return Number.isNaN(date.getTime()) ? at : `${date.toISOString().slice(0, 16).replace("T", " ")} UTC`;
 }
 
 export function Ago({ at, className }: { at: string; className?: string }) {
@@ -36,12 +32,24 @@ export function Ago({ at, className }: { at: string; className?: string }) {
     const timer = setInterval(() => setNow(Date.now()), 30_000);
     return () => clearInterval(timer);
   }, []);
-  const exact =
-    now === null ? utcText(at) : new Date(at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+  const mounted = now !== null;
+  const exact = mounted
+    ? new Date(at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })
+    : utcText(at);
   return (
-    <time dateTime={at} title={exact} className={className}>
-      <span aria-hidden={now !== null}>{now === null ? exact : relative(then, now)}</span>
-      {now === null ? null : <span className="sr-only">{exact}</span>}
+    // biome-ignore lint/a11y/noNoninteractiveTabindex: focus is how a keyboard user reveals the exact time (rubric 7).
+    <time dateTime={at} title={exact} tabIndex={0} className={className ? `group ${className}` : "group"}>
+      <span aria-hidden={mounted} className={mounted ? "group-focus-visible:hidden" : undefined}>
+        {mounted ? relative(then, now) : exact}
+      </span>
+      {mounted ? (
+        <>
+          <span aria-hidden className="hidden group-focus-visible:inline">
+            {exact}
+          </span>
+          <span className="sr-only">{exact}</span>
+        </>
+      ) : null}
     </time>
   );
 }

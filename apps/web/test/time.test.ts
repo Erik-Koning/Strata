@@ -10,11 +10,11 @@ describe("Ago", () => {
     process.env.TZ = zone;
   });
 
-  it("renders the time as fixed UTC text on the server", () => {
-    const html = renderToString(createElement(Ago, { at: "2026-11-14T19:59:30.000Z" }));
+  it("renders the time as fixed UTC text on the server, focusable for the keyboard", () => {
+    const html = renderToString(createElement(Ago, { at: "2026-11-14T19:59:30.000Z", className: "text-ink-3" }));
     expect(html).toBe(
-      '<time dateTime="2026-11-14T19:59:30.000Z" title="14 Nov 2026, 19:59 UTC">' +
-        '<span aria-hidden="false">14 Nov 2026, 19:59 UTC</span></time>',
+      '<time dateTime="2026-11-14T19:59:30.000Z" title="2026-11-14 19:59 UTC" tabindex="0" class="group text-ink-3">' +
+        '<span aria-hidden="false">2026-11-14 19:59 UTC</span></time>',
     );
   });
 
@@ -25,7 +25,7 @@ describe("Ago", () => {
       return renderToString(createElement(Ago, { at }));
     });
     expect(new Set(outputs).size).toBe(1);
-    expect(outputs[0]).toContain("1 Jan 2026, 23:30 UTC");
+    expect(outputs[0]).toContain("2026-01-01 23:30 UTC");
   });
 
   it("falls back to the raw value for a time it can't read", () => {
