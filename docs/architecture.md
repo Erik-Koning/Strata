@@ -6,7 +6,7 @@ What exists, how the parts talk, and what's next. Every later change reads this 
 
 ```
 Claude Code ──hooks──▶ clients/claude-code ──HTTPS + bearer key──▶ apps/web (API) ──▶ MongoDB (atlas-local / Atlas)
-OpenCode    ──plugin─▶ .opencode/plugins/memory (next) ──────────▶        │
+OpenCode    ──plugin─▶ .opencode/plugins/memory ─────────────────▶        │
                                                                           └──▶ the web pages (Better Auth sessions)
 ```
 
@@ -55,8 +55,25 @@ policy), one file each, under a lock, recording each run in `job_runs` and what 
 development `instrumentation.ts` runs it every `JOBS_INTERVAL_MS` (30 s; 0 turns it off); in production the host's
 cron calls the route. Extract runs inline on ingest too (the same function), so the stage only picks up what that missed.
 
-Still to build, in the brief's order: dedupe beyond identical text and real embeddings (#15), summarize, score and
-policy (#16), which fill the runner's placeholder stages, and the real AI providers behind `server/ai/provider.ts`.
+Each stage reads at most 500 documents a run (the lock's 10-minute lease isn't renewed, so runs stay short), and a
+stage that fails is recorded with a fixed message (`The embed stage failed; …`); what it threw goes only to the server
+log.
+
+- **Dedupe** (`jobs/dedupe.ts`): each live memory, oldest first, against the older candidate and active memories of
+  exactly its scope, by the cosine similarity of their embeddings (computed in the app, exactly: the vector index sees
+  new writes a moment late, and a pair it missed would never be compared again). At or above the provider's
+  `duplicateCosine` (0.85 for the stub: a rewording passes, "money in cents" / "money in dollars" doesn't) the newer
+  one is `superseded`, its `supersedes` naming the memory kept, which gains 0.05 confidence (to 0.99 at most). The
+  nearest older active memory is kept; a candidate never takes an active memory's place (an active memory near an older
+  candidate supersedes the candidate), and two candidates are left for a person. Nothing is deleted, provenance stays on
+  both, and each is audited (`memory.supersede`, with the similarity and threshold). `dedupedModel` marks a memory
+  compared, once per embedding model, so a second run changes nothing.
+- **Embed** (`jobs/embed.ts`): every candidate or active memory whose `embeddingModel` (`stub/256`) isn't the current
+  provider's is embedded again, 64 texts a call. `addMemory` embeds as it makes a memory, so this catches a provider
+  change; a memory waiting for it is deduped on the run after.
+
+Still to build: summarize, score and policy (#16), which fill the runner's placeholder stages, and the real AI
+providers behind `server/ai/provider.ts` (each with its own `duplicateCosine`).
 
 ## The Claude Code client, and the cache
 
@@ -75,11 +92,100 @@ lock, deletes only what the API acknowledged, and backs off on failure. Proven b
 real processes), and by a real `claude -p` session on 2026-11-14: the block arrived, the prompt and tools were
 captured, `memory_save` worked, and the next session answered from memory.
 
-## The OpenCode plugin (next)
+### Proving the cache
 
-The brief fixes its files and rules. Its sketch (`Plugin.define`, `ctx.session.hook`, `ctx.storage`) is shorthand:
-map each piece onto the real `@opencode-ai/plugin` API and record the mapping here before building. The Claude Code
-client is the reference for behaviour; the contracts are shared.
+"Cache-read tokens do not drop after turn 2" needs a real provider, so it's a script the operator runs, not a test:
+`pnpm check:cache` (`scripts/check-cache.ts`). In your own shell, with `ANTHROPIC_API_KEY`, `MEMORY_API_URL` and
+`MEMORY_API_TOKEN` set and the app running, it drives one real `claude -p` session for three turns (`--resume` for
+turns 2 and 3) with this repository's plugin loaded (`--installed` uses your installed copy instead, `--model <name>`
+picks the model), and prints each turn's cache-creation and cache-read tokens. It refuses to run without the key or
+with `MEMORY_AI_PROVIDER=stub` (the team's environment), and never prints the key; `--dry-run` shows what it would do.
+
+Before turn 1 it asks `MEMORY_API_URL/api/health` and stops (exit 2) unless the API answers ok: with the API down the
+plugin injects nothing, and a pass would prove nothing. `ANTHROPIC_API_KEY` stays in your shell; it isn't in
+`.env.example` and never goes in a file.
+
+Reading it: **PASS** (exit 0) when turn 3's cache-read tokens are not lower than turn 2's: nothing already sent
+changed. **FAIL** (exit 1): turn 3 re-created what turn 2 read from the cache, or turn 1 wrote the cache and turn 2
+read none of it; either way bytes already sent changed (the frozen block, the tool list or an old message).
+**INCONCLUSIVE** (exit 2, with the reason): turn 1 wrote nothing to the cache and turn 2 read nothing (the
+conversation is below the model's minimum cacheable length, or the provider didn't cache); a turn made more than one
+model call (`num_turns` isn't 1, so its totals could hide a drop); or a turn failed, with what `claude` said. The
+session is real: its prompts are captured in your Strata like any other. For OpenCode, once its plugin exists, the
+same three turns apply, reading the cache-read tokens OpenCode records on each assistant message.
+
+## The OpenCode plugin
+
+`.opencode/plugins/memory` (`@strata/opencode`, in the pnpm workspace, typechecked, linted and tested like the rest).
+OpenCode runs TypeScript itself, so there is no build step. It's built on `@opencode-ai/plugin` **1.19.5** (pinned; the
+`latest` tag on 2026-11-14), and the mapping below was read from that package's types, `@opencode-ai/sdk` 1.19.5, and
+the code bundled in OpenCode 1.19.5's own binary (read, never run). The Claude Code client is the reference for
+behaviour; the contracts are shared.
+
+**Which API.** The package has two: the V2 `define({ id, setup(ctx) })` (`@opencode-ai/plugin/v2/promise`), and the
+server plugin (`@opencode-ai/plugin`): a default export `{ id, server(input, options) }` whose `server` returns a
+`Hooks` object. In 1.19.5 the V2 context only reaches agents, AI SDK, catalog, commands, integrations, references and
+skills: no session, prompt, system, compaction, tool or event hooks, and no storage. So the plugin is a server plugin;
+the brief's `Plugin.define`/`ctx.session.hook`/`ctx.storage` sketch maps onto it like this:
+
+| The brief's sketch                         | OpenCode 1.19.5                                                                                              | Module (task)         |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------ | --------------------- |
+| `Plugin.define({ id, setup })`             | `export default { id: "strata-memory", server }`; `server(input, options)` returns the hooks                 | `index.ts` (#7)       |
+| `ctx.options`                              | `options`, from `"plugin": [["./plugins/memory", { … }]]` in opencode.json (the project; no URL or token)    | `config.ts` (#7)      |
+| `ctx.storage`                              | None exists. A key-value folder of our own: `$XDG_DATA_HOME/strata/opencode/<project>/kv` (or `MEMORY_HOME`) | `store.ts` (#7)       |
+| `session.hook("prompt")`, `e.prompt.text`  | `chat.message({ sessionID, agent, model, messageID, variant }, { message, parts })`, before the save         | `recall.ts` (#10)     |
+| `session.hook("context")`, `e.system.push` | `experimental.chat.system.transform({ sessionID?, model }, { system: string[] })`, before every request      | `freeze.ts` (#9)      |
+| `session.hook("compaction")`, `e.messages` | `experimental.session.compacting({ sessionID }, { context: string[], prompt? })`                             | `compaction.ts` (#11) |
+| `tool.hook("execute.after")`               | `tool.execute.after({ tool, sessionID, callID, args }, { title, output, metadata })`                         | `outbox.ts` (#8)      |
+| `tool.transform(registerTools)`            | the hooks' `tool` map: `{ memory_search: tool({ description, args, execute }) }`                             | `tools.ts` (#12)      |
+| `event.subscribe({ types: MSG_TYPES })`    | the `event({ event })` hook, called for every bus event; the plugin keeps `MSG_TYPES`                        | `outbox.ts` (#8)      |
+| the returned cleanup                       | the `dispose()` hook                                                                                         | `index.ts` (#7)       |
+
+What each hook means for the cache rules, as OpenCode's code calls it:
+
+- **Field names.** `sessionID` everywhere, as the brief has it. No hook gets the session's `messages`: compaction reads
+  them through `input.client.session.messages({ path: { id } })`, a call to the local OpenCode server, not to Strata.
+- **The frozen block.** `experimental.chat.system.transform` is called before every model request on a fresh array whose
+  first entry is OpenCode's own prompt. Afterwards, if the array has more than two entries and the first is unchanged,
+  OpenCode joins entries 2..n with `"\n"`. A block pushed last stays last, and its bytes are what the plugin pushes.
+  `sessionID` is missing when OpenCode generates an agent (no session): then nothing is pushed. The hook reads the
+  store only. The block is fetched in `chat.message`, after capture and before recall (`freeze.ensure`): once per
+  session, `GET /api/memory/frozen` within 800 ms, rendered by the contracts' `renderFrozen` and kept as `fz:<sessionID>`,
+  so a restarted OpenCode sends the same bytes. It freezes empty (and an empty block pushes nothing) when the fetch
+  fails, or when the session already has messages (read from the local OpenCode server; an unreadable history counts
+  as one), since new bytes in front of a conversation under way would break its cache. Only compaction refreshes it
+  (`freeze.refresh`), keeping the old block when that fetch fails.
+- **Per-turn recall.** `chat.message` runs once per new user message, before OpenCode saves it; parts left in
+  `output.parts` are saved with it and sent on every later request, unchanged. Editing the user's text part would show
+  in the TUI, so recall adds its own text part with `synthetic: true`: the TUI, the web UI, copy, revert and fork all
+  leave synthetic text out of what the user sees, and the model still gets it (OpenCode's plan-mode reminders work the
+  same way). A part's id starts with `prt_` and must sort after the user's own.
+- **Compaction.** The hook can't hand OpenCode a finished summary. It can add to the compaction prompt (`context`) or
+  replace it (`prompt`). So Strata's summary goes into `context` and OpenCode's model writes the summary with it; with no
+  answer in 5 s, `context` stays empty and OpenCode compacts as it always does. The frozen block is fetched again here.
+- **Tools.** `args` is a zod raw shape made with `tool.schema` (the plugin package's own zod 4.1.8, not the contracts');
+  `execute(args, context)` gets `{ sessionID, messageID, agent, directory, worktree, abort, metadata(), ask() }` and
+  returns a string or `{ title?, output, metadata?, attachments? }`. The tool list is fixed at load.
+- **Events.** `MSG_TYPES` is `message.updated`, `message.part.updated`, `session.created`, `session.idle`,
+  `session.compacted`, `session.error` (from the SDK's `Event` union).
+- **Timeouts.** OpenCode puts none on a hook: each is awaited in line (a slow `tool.execute.after` slows the tool, a slow
+  `chat.message` holds the prompt). So the plugin keeps its own budgets: every API call has one (`api.ts`: 800 ms on the
+  prompt path, 5 s for compaction, writes and tools), and every hook is wrapped so nothing it throws reaches OpenCode.
+- **Loading.** OpenCode auto-loads only files directly in `.opencode/plugins/` (`{plugin,plugins}/*.{ts,js}`), so the
+  folder is named in `.opencode/opencode.json` (`"plugin": ["./plugins/memory"]`), and its `package.json` names
+  `index.ts` as the `./server` entry. A path plugin must export an `id`.
+
+**How it's put together.** `index.ts` only registers: it builds one context (settings, `api.ts`, the store, OpenCode's
+client, a logger) and wires each hook to its module, so the tasks after it each change one file. `api.ts` reads
+`MEMORY_API_URL` and `MEMORY_API_TOKEN` from the environment only (never the plugin's options, so a committed
+opencode.json can't choose where the token goes; the address must be https, or plain http to this machine), never
+follows a redirect (one fails open, so the body never reaches another host), sends the bearer token and
+`x-memory-client: opencode/<version>`, and never throws: a failure is `null` or `[]`. Without both settings the plugin registers nothing.
+
+**Tests.** `test/host.ts` is a fake OpenCode host: it loads the module with OpenCode's own checks and calls the hooks
+the way OpenCode's code does (including the system array's join), against `test/fake-api.ts`, a stand-in API on a real
+port. The acceptance tests live beside it. A real `opencode` runs only through the team's sandbox
+(`scripts/oc-sandbox.sh`), never the operator's own.
 
 ## Testing
 
@@ -158,4 +264,17 @@ something to show and a person can sign in to look. The suite doesn't depend on 
 
 The team's environment (`.a6g/adapters/env.sh`): the app on 9316, MongoDB (`mongodb/mongodb-atlas-local:8.0`) on 9317,
 the stub provider (`MEMORY_AI_PROVIDER=stub`). Production: one container of `apps/web` and MongoDB Atlas (vector and
-text search are Atlas features). A Dockerfile and CI are still to write.
+text search are Atlas features). CI is still to write.
+
+The image (`Dockerfile` at the root): `docker build -t strata-web .` makes a Node 24 slim image of the web app's
+standalone build that runs as `node`, listens on `PORT` (3000 by default) and checks itself on `/api/health`. Nothing
+is baked in; give it `MONGODB_URI`, `MEMORY_API_TOKEN` (optional: people use API keys), `MEMORY_AI_PROVIDER` (`stub`
+unless set, with the provider's own key), `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL` and `PUBLIC_PLUGIN_SOURCE` at run
+time: `docker run -p 3000:3000 -e MONGODB_URI -e BETTER_AUTH_SECRET -e BETTER_AUTH_URL -e PUBLIC_PLUGIN_SOURCE …
+strata-web`.
+
+To release: build the image, run `docker run --rm -e MONGODB_URI strata-web pnpm db:indexes` against the release's
+database (idempotent; it waits for the vector index and exits 1 if it isn't queryable), then replace the running
+container, with `PUBLIC_PLUGIN_SOURCE` set to the repository's git URL: /connect tells people to install the plugin
+from it, and without it shows no source at all (the container's own path means nothing on their machines). `db:seed`
+isn't in the image: it's for the team's environment.

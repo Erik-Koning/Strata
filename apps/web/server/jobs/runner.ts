@@ -13,7 +13,7 @@ import { extractStage } from "./extract.ts";
 import { acquire, release } from "./lock.ts";
 import { policyStage } from "./policy.ts";
 import { scoreStage } from "./score.ts";
-import type { Stage } from "./stage.ts";
+import { RUNNER, type Stage } from "./stage.ts";
 import { summarizeStage } from "./summarize.ts";
 
 export const STAGES: Record<JobStage, Stage> = {
@@ -28,8 +28,6 @@ export const STAGES: Record<JobStage, Stage> = {
 // The most documents each stage reads in one run, and how long a run may hold the lock before it lapses.
 const LIMIT = 500;
 const LEASE_MS = 10 * 60_000;
-
-export const RUNNER = { kind: "service" as const, id: "jobs", label: "jobs runner" };
 
 // The run, or null when another run holds the lock.
 export async function runPipeline({
@@ -64,10 +62,12 @@ export async function runPipeline({
         report = { processed: result.processed, changed: result.changed, ms: Date.now() - started };
         changedIds.push(...result.changedIds);
       } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
+        // A fixed message in the run record and the response; what went wrong, which may name hosts or data, only in
+        // the server log.
+        const message = stageFailed(name);
         report = { processed: 0, changed: 0, ms: Date.now() - started, error: message };
         run.errors.push({ stage: name, message });
-        console.error(`jobs: ${name} failed:`, error);
+        console.error(`jobs: run ${runId.toHexString()}: ${name} failed:`, error);
       }
       run.stages[name] = report;
     }
@@ -91,6 +91,8 @@ export async function runPipeline({
     await release(runId);
   }
 }
+
+export const stageFailed = (stage: JobStage): string => `The ${stage} stage failed; the server log has the detail.`;
 
 const counts = (run: JobRunDoc): [string, number][] =>
   Object.entries(run.stages)

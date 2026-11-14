@@ -11,7 +11,7 @@ process.env.MEMORY_API_TOKEN = "test-service-token-0123456789abcdef";
 process.env.MEMORY_AI_PROVIDER = "stub";
 
 const { postRun } = await import("../server/jobs/route.ts");
-const { runPipeline, STAGES } = await import("../server/jobs/runner.ts");
+const { runPipeline, STAGES, stageFailed } = await import("../server/jobs/runner.ts");
 const { acquire, release } = await import("../server/jobs/lock.ts");
 const { postEvents } = await import("../server/memory/routes.ts");
 const { db, closeMongo } = await import("../server/db.ts");
@@ -79,7 +79,9 @@ describe("a run", () => {
     const body = JobRunResponse.parse(await res.json());
     expect(body.status).toBe("ok");
     expect(body.stages.extract).toMatchObject({ processed: 3, changed: 2 });
-    for (const stage of ["dedupe", "embed", "summarize", "score", "policy"] as const)
+    // Extract embeds as it makes each memory, so embed finds nothing; dedupe compares the two and keeps both.
+    expect(body.stages.dedupe).toMatchObject({ processed: 2, changed: 0 });
+    for (const stage of ["embed", "summarize", "score", "policy"] as const)
       expect(body.stages[stage]).toMatchObject({ processed: 0, changed: 0 });
 
     // The same rules as on ingest: the user's own words are active, the assistant's a candidate.
@@ -154,7 +156,10 @@ describe("a run", () => {
       },
     });
     expect(result?.status).toBe("failed");
-    expect(result?.errors).toEqual([{ stage: "embed", message: "embedding service down" }]);
+    // The run record and the response name the stage; what it threw goes only to the server log.
+    expect(result?.errors).toEqual([{ stage: "embed", message: stageFailed("embed") }]);
+    expect(result?.stages.embed?.error).toBe(stageFailed("embed"));
+    expect(JSON.stringify(await jobRuns().findOne({ _id: result?._id }))).not.toContain("embedding service down");
     expect(result?.stages.policy).toMatchObject({ processed: 0, changed: 0 });
     expect(await jobRuns().findOne({ _id: result?._id })).toMatchObject({ status: "failed" });
   });

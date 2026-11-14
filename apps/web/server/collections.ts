@@ -29,6 +29,10 @@ export interface MemoryDoc {
   // The text, lower-cased with its spacing and end stops dropped, hashed: the same memory said twice is kept once.
   textKey: string;
   embedding: number[];
+  // The model the embedding came from (`stub/256`); missing or another one, the embed stage embeds it again.
+  embeddingModel?: string | null;
+  // The model whose embedding the dedupe stage last compared, so it compares each memory once per model.
+  dedupedModel?: string | null;
   provenance: {
     sessionID: string | null;
     messageID: string | null;
@@ -38,6 +42,7 @@ export interface MemoryDoc {
   trust: TrustLevel;
   confidence: number;
   status: MemoryStatus;
+  // On a superseded memory, the one kept in its place (the dedupe stage); null otherwise.
   supersedes: ObjectId | null;
   createdAt: Date;
   updatedAt: Date;
@@ -62,6 +67,7 @@ export interface AuditDoc {
     | "memory.forget"
     | "memory.compress"
     | "memory.promote"
+    | "memory.supersede"
     | "key.create"
     | "key.revoke"
     | "job.run";
