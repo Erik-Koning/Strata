@@ -58,6 +58,19 @@ export async function addMemory(page: Page, memory: NewMemory): Promise<void> {
 // The row on /memories that shows a memory, by its text.
 export const memoryRow = (page: Page, text: string) => page.getByRole("listitem").filter({ hasText: text });
 
+// Forgets a memory the way a person does (Forget on its row, then Forget in the dialog), when it's still shown: what a
+// spec made goes whether or not the spec got as far as removing it itself.
+export async function forgetMemoryIfShown(page: Page, text: string): Promise<void> {
+  await page.goto("/memories");
+  const row = memoryRow(page, text);
+  if ((await row.count()) === 0) return;
+  await row.getByRole("button", { name: "Forget" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "Forget", exact: true }).click();
+  await expect(row).toHaveCount(0);
+}
+
 // Whether the person has any API key yet (the list on /connect).
 export async function hasKey(page: Page): Promise<boolean> {
   await page.goto("/connect");

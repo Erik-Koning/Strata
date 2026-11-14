@@ -6,7 +6,8 @@ import { named, PROJECT } from "../fixtures/namespace.ts";
 import { expect, test } from "../fixtures/test.ts";
 import { stateFile } from "../fixtures/users.ts";
 
-test.use({ storageState: stateFile("member") });
+// The tester's account: a spec never writes to the member's, which the page checks photograph.
+test.use({ storageState: stateFile("tester") });
 
 test("a session's events are stored once, and what the user said to remember is active with its session as provenance", {
   tag: "@journey-3",

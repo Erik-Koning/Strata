@@ -1,6 +1,7 @@
 // What one person may do to another's memory: nothing. Two people of the same kind, each with a key and a record of
-// their own; signed in as one, the other's record is asked for through the API the clients call, by its address and
-// by its id, and each is refused with the record as it was.
+// their own; signed in as one (the tester), the other's (the neighbour's) record is asked for through the API the
+// clients call, by its address and by its id, and each is refused with the record as it was. Neither is the member,
+// whose pages the checks photograph: the keys made here would show on /connect.
 import { frozenOf, MemoryApi, makeKey, memoryRow, revokeKeys, whoAmI } from "./fixtures/app.ts";
 import { PROJECT } from "./fixtures/namespace.ts";
 import { expect, test } from "./fixtures/test.ts";
@@ -9,11 +10,11 @@ import { stateFile } from "./fixtures/users.ts";
 test("a key covers only its own person's memory; another's records are refused and stay as they were", {
   tag: "@access",
 }, async ({ browser, request }) => {
-  const member = await browser.newContext({ storageState: stateFile("member") });
+  const tester = await browser.newContext({ storageState: stateFile("tester") });
   const neighbour = await browser.newContext({ storageState: stateFile("member2") });
-  const a = await member.newPage();
+  const a = await tester.newPage();
   const b = await neighbour.newPage();
-  const KEY_A = "Access test (member)";
+  const KEY_A = "Access test (tester)";
   const KEY_B = "Access test (neighbour)";
   try {
     const apiA = new MemoryApi(request, await makeKey(a, KEY_A));
@@ -56,7 +57,7 @@ test("a key covers only its own person's memory; another's records are refused a
     // The keys this test made, revoked; nothing else was made.
     await revokeKeys(a, KEY_A);
     await revokeKeys(b, KEY_B);
-    await member.close();
+    await tester.close();
     await neighbour.close();
   }
 });
