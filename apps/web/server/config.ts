@@ -3,11 +3,17 @@ import { randomBytes } from "node:crypto";
 import { dirname, resolve } from "node:path";
 import { z } from "zod";
 
-const Settings = z.object({
+// What the database and its indexes need, and nothing secret: `pnpm db:indexes` (the release step) reads only these, so
+// it runs with MONGODB_URI alone. MEMORY_AI_PROVIDER is here because the vector index is sized by the provider's
+// dimensions.
+const StoreSettings = z.object({
   MONGODB_URI: z.string().min(1, "MONGODB_URI is required (the team's is in .a6g/run/env/app.env)"),
+  MEMORY_AI_PROVIDER: z.enum(["stub", "openai", "anthropic"]).default("stub"),
+});
+
+const Settings = StoreSettings.extend({
   // A service token with every scope: tests, scripts, the OpenCode sandbox. Optional: people use API keys.
   MEMORY_API_TOKEN: z.string().min(24).optional(),
-  MEMORY_AI_PROVIDER: z.enum(["stub", "openai", "anthropic"]).default("stub"),
   BETTER_AUTH_SECRET: z.string().min(32).optional(),
   BETTER_AUTH_URL: z.string().url().optional(),
   PORT: z.coerce.number().int().positive().default(9316),
@@ -17,10 +23,13 @@ const Settings = z.object({
   PUBLIC_PLUGIN_SOURCE: z.string().trim().optional(),
 });
 
-export interface Config {
+export interface StoreConfig {
   mongoUri: string;
-  serviceToken: string | null;
   aiProvider: "stub" | "openai" | "anthropic";
+}
+
+export interface Config extends StoreConfig {
+  serviceToken: string | null;
   authSecret: string;
   baseURL: string;
   jobsIntervalMs: number;
@@ -52,14 +61,30 @@ export function sessionSecret(setting: string | undefined, nodeEnv: string | und
   return held.strataDevSessionSecret;
 }
 
+function parse<T extends z.ZodTypeAny>(schema: T): z.infer<T> {
+  const parsed = schema.safeParse(process.env);
+  if (!parsed.success)
+    throw new Error(`Settings: ${parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`);
+  return parsed.data;
+}
+
+let cachedStore: StoreConfig | null = null;
+
+// The database's settings only (server/db.ts, server/ai/provider.ts): no session secret, so a script that only touches
+// the database, such as `pnpm db:indexes` in the production image, needs nothing else. The server's own start still runs
+// config() and its production check (instrumentation.ts).
+export function storeConfig(): StoreConfig {
+  if (cachedStore) return cachedStore;
+  const env = parse(StoreSettings);
+  cachedStore = { mongoUri: env.MONGODB_URI, aiProvider: env.MEMORY_AI_PROVIDER };
+  return cachedStore;
+}
+
 let cached: Config | null = null;
 
 export function config(): Config {
   if (cached) return cached;
-  const parsed = Settings.safeParse(process.env);
-  if (!parsed.success)
-    throw new Error(`Settings: ${parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`);
-  const env = parsed.data;
+  const env = parse(Settings);
   const authSecret = sessionSecret(env.BETTER_AUTH_SECRET, process.env.NODE_ENV, process.env.NEXT_PHASE);
   cached = {
     mongoUri: env.MONGODB_URI,
@@ -87,4 +112,5 @@ export function configOrExit(): Config {
 // For tests that change the environment between cases.
 export function resetConfig(): void {
   cached = null;
+  cachedStore = null;
 }

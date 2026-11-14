@@ -50,11 +50,16 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
 
-      - name: Generate a service token for this job
+      # Throwaway values made for this run and masked in its log, never stored. The production server refuses to start
+      # without BETTER_AUTH_SECRET (#89), so the end-to-end job's `start` needs one too.
+      - name: Generate a service token and a session secret for this job
         run: |
           token="$(openssl rand -hex 32)"
           echo "::add-mask::$token"
           echo "MEMORY_API_TOKEN=$token" >> "$GITHUB_ENV"
+          secret="$(openssl rand -hex 32)"
+          echo "::add-mask::$secret"
+          echo "BETTER_AUTH_SECRET=$secret" >> "$GITHUB_ENV"
 
       # --- the gate (.a6g/adapters/gate.sh) ---
       - name: install
