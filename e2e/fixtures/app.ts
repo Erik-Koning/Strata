@@ -137,6 +137,22 @@ export class MemoryApi {
   }
 }
 
+// Forgets the API's way, in two steps (#42): a dry run names what would go (by ids, or everything a query matches)
+// and hands back `confirm`, a one-use token bound to the ids it listed; the forget sends that token with those ids and
+// removes them and no others. Returns the second step's response, or the dry run's when it listed nothing (then there's
+// nothing to confirm, and no token). Before #42 the token isn't there and the forget goes by the ids alone.
+export async function forgetListed(
+  api: MemoryApi,
+  scope: { project: string },
+  by: { ids: string[] } | { query: string },
+): Promise<APIResponse> {
+  const preview = await api.post("forget", { scope, ...by, dryRun: true });
+  expect(preview.status(), await preview.text()).toBe(200);
+  const listed = (await preview.json()) as { ids: string[]; confirm?: string | null };
+  if (!listed.ids.length) return preview;
+  return api.post("forget", { scope, ids: listed.ids, ...(listed.confirm ? { confirm: listed.confirm } : {}) });
+}
+
 export interface Hit {
   _id: string;
   kind: string;

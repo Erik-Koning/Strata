@@ -32,18 +32,23 @@ test("a key covers only its own person's memory; another's records are refused a
       apiA.post("recall", { sessionID: "e2e-session", scope: asB, query: target.text }),
       apiA.get("frozen", { sessionID: "e2e-session", project: PROJECT, user: other.id }),
       apiA.post("save", { scope: asB, text: "Planted by the neighbour.", kind: "fact" }),
-      apiA.post("forget", { scope: asB, ids: [target._id] }),
+      // Forget's two steps (#42): the dry run that would list B's memory, and a forget that claims to have one.
+      apiA.post("forget", { scope: asB, ids: [target._id], dryRun: true }),
       apiA.post("forget", { scope: asB, query: target.text, dryRun: true }),
+      apiA.post("forget", { scope: asB, ids: [target._id], confirm: `fc_${"0".repeat(32)}` }),
     ];
     for (const response of await Promise.all(attempts)) {
       expect(response.status()).toBe(403);
       expect(await response.json()).toMatchObject({ error: { code: "forbidden_scope" } });
     }
 
-    // A asks for B's record by id under A's own scope: nothing of A's matches, so nothing goes.
-    const byId = await apiA.post("forget", { scope: { project: PROJECT }, ids: [target._id] });
+    // A asks for B's record by id under A's own scope: nothing of A's matches, so the dry run lists nothing and gives
+    // no token to forget with.
+    const byId = await apiA.post("forget", { scope: { project: PROJECT }, ids: [target._id], dryRun: true });
     expect(byId.status()).toBe(200);
-    expect(await byId.json()).toMatchObject({ memories: 0, summaries: 0, events: 0 });
+    const listed = (await byId.json()) as { ids: string[]; confirm?: string | null };
+    expect(listed).toMatchObject({ ids: [], memories: 0, summaries: 0, events: 0 });
+    expect(listed.confirm ?? null).toBeNull();
 
     // B's record is as it was, for B's client and on B's page; A's page never shows it.
     expect(await frozenOf(apiB, PROJECT)).toContainEqual(target);

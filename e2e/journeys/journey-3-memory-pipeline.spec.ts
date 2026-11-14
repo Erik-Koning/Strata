@@ -1,7 +1,7 @@
 // Journey 3: the pipeline that turns events into trusted memory. The scheduled jobs aren't built yet; this file holds
 // their specs as they're written. What's here is the first step as it works today: an event batch is stored once
 // (a retried batch adds nothing), and only what the user said in their own turn becomes active.
-import { frozenOf, MemoryApi, makeKey, memoryRow, revokeKeys } from "../fixtures/app.ts";
+import { forgetListed, frozenOf, MemoryApi, makeKey, memoryRow, revokeKeys } from "../fixtures/app.ts";
 import { named, PROJECT } from "../fixtures/namespace.ts";
 import { expect, test } from "../fixtures/test.ts";
 import { stateFile } from "../fixtures/users.ts";
@@ -63,8 +63,8 @@ test("a session's events are stored once, and what the user said to remember is 
     await expect(page.getByRole("listitem").filter({ hasText: run })).toHaveCount(2);
   } finally {
     // What this test made goes: the memories by a query of the run's own name (and with them their events), then the key.
-    const gone = await api.post("forget", { scope: { project: PROJECT }, query: run });
-    expect(gone.status()).toBe(200);
+    const gone = await forgetListed(api, { project: PROJECT }, { query: run });
+    expect(gone.status(), await gone.text()).toBe(200);
     await revokeKeys(page, KEY);
   }
 });
