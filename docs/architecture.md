@@ -218,7 +218,7 @@ What each hook means for the cache rules, as OpenCode's code calls it:
   first entry is OpenCode's own prompt. Afterwards, if the array has more than two entries and the first is unchanged,
   OpenCode joins entries 2..n with `"\n"`. A block pushed last stays last, and its bytes are what the plugin pushes.
   `sessionID` is missing when OpenCode generates an agent (no session): then nothing is pushed. The hook reads the
-  store only. The block is fetched in `chat.message`, after capture and before recall (`freeze.ensure`): once per
+  store only. The block is fetched in `chat.message`, after capture and alongside recall (`freeze.ensure`): once per
   session, `GET /api/memory/frozen` within 800 ms, rendered by the contracts' `renderFrozen` and kept as `fz:<sessionID>`,
   so a restarted OpenCode sends the same bytes. It freezes empty (and an empty block pushes nothing) when the fetch
   fails, or when the session already has messages (read from the local OpenCode server; an unreadable history counts
@@ -228,7 +228,13 @@ What each hook means for the cache rules, as OpenCode's code calls it:
   `output.parts` are saved with it and sent on every later request, unchanged. Editing the user's text part would show
   in the TUI, so recall adds its own text part with `synthetic: true`: the TUI, the web UI, copy, revert and fork all
   leave synthetic text out of what the user sees, and the model still gets it (OpenCode's plan-mode reminders work the
-  same way). A part's id starts with `prt_` and must sort after the user's own.
+  same way). A part's id starts with `prt_` and must sort after the user's own: `recall.ts` takes the larger of now's
+  number and one past the message's largest part number (OpenCode keeps the low 48 bits of ms × 4096 + a counter).
+  The query is the user's own text parts (never synthetic or ignored ones), redacted, at most 8000 characters;
+  `POST /api/memory/recall` with `{ sessionID, scope: { project }, query, k: 6 }`, 800 ms with a hard deadline on top of
+  the fetch's own. No answer, an error or no hits adds nothing: the message goes as typed. The plugin doesn't rank (the
+  API does) and doesn't capture the prompt again (the outbox did, before recall, so the event never holds the recalled
+  text). Recall and `freeze.ensure` run side by side, so a session's first prompt waits one 800 ms budget, not two.
 - **Compaction.** The hook can't hand OpenCode a finished summary. It can add to the compaction prompt (`context`) or
   replace it (`prompt`). So Strata's summary goes into `context` and OpenCode's model writes the summary with it; with no
   answer in 5 s, `context` stays empty and OpenCode compacts as it always does. The frozen block is fetched again here.
