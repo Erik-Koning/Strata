@@ -172,13 +172,16 @@ plugin injects nothing, and a pass would prove nothing. `ANTHROPIC_API_KEY` stay
 `.env.example` and never goes in a file.
 
 Reading it: **PASS** (exit 0) when turn 3's cache-read tokens are not lower than turn 2's: nothing already sent
-changed. **FAIL** (exit 1): turn 3 re-created what turn 2 read from the cache, or turn 1 wrote the cache and turn 2
-read none of it; either way bytes already sent changed (the frozen block, the tool list or an old message).
-**INCONCLUSIVE** (exit 2, with the reason): turn 1 wrote nothing to the cache and turn 2 read nothing (the
+changed. **FAIL** (exit 1): turn 3 re-created what turn 2 read from the cache, or turn 1 wrote or read the cache and
+turn 2 read none of it (a rerun within the cache's lifetime makes turn 1 a full hit: it reads the cache and writes
+nothing); either way bytes already sent changed (the frozen block, the tool list or an old message).
+**INCONCLUSIVE** (exit 2, with the reason): turn 1 neither wrote nor read the cache and turn 2 read nothing (the
 conversation is below the model's minimum cacheable length, or the provider didn't cache); a turn made more than one
 model call (`num_turns` isn't 1, so its totals could hide a drop); or a turn failed, with what `claude` said. The
-session is real: its prompts are captured in your Strata like any other. For OpenCode, once its plugin exists, the
-same three turns apply, reading the cache-read tokens OpenCode records on each assistant message.
+session is real: its prompts are captured in your Strata like any other. The script drives Claude Code only. For
+OpenCode, whose plugin is below, the same three turns and the same reading apply to the cache-read and cache-write
+tokens OpenCode records on each assistant message, in the operator's own OpenCode with a real provider. The team's
+`scripts/oc-sandbox.sh` (task #6) runs the stub provider, which caches nothing, so it can't prove this.
 
 ## The OpenCode plugin
 
