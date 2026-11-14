@@ -1,7 +1,7 @@
 // Embeddings and summaries, behind one interface chosen by MEMORY_AI_PROVIDER. `stub` is the default everywhere the
 // team runs: deterministic (the same text always gives the same vector), offline, and good enough to prove recall.
 // Real providers plug in here with their own key names, which stay in the operator's environment.
-import { config } from "../config.ts";
+import { storeConfig } from "../config.ts";
 
 export interface Provider {
   name: string;
@@ -79,7 +79,7 @@ const stub: Provider = {
 export const embeddingModel = (p: Provider = provider()): string => `${p.name}/${p.dimensions}`;
 
 export function provider(): Provider {
-  const chosen = config().aiProvider;
+  const chosen = storeConfig().aiProvider;
   if (chosen === "stub") return stub;
   // The real providers are the team's to add (brief: OpenAI embeddings, Anthropic for compress and extract).
   throw new Error(`MEMORY_AI_PROVIDER=${chosen} isn't implemented yet; use stub`);

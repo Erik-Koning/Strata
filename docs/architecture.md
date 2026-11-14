@@ -462,7 +462,9 @@ production (the team's environment, tests) an unset secret is made at random onc
 development server signs everyone out (#89).
 
 To release: build the image, run `docker run --rm -e MONGODB_URI strata-web pnpm db:indexes` against the release's
-database (idempotent; it waits for the vector index and exits 1 if it isn't queryable), then replace the running
+database (idempotent; it waits for the vector index and exits 1 if it isn't queryable; it reads only the database's
+settings, `storeConfig()` in `server/config.ts`, so it needs no session secret, while the server's start still checks
+everything (#92)), then replace the running
 container, with `PUBLIC_PLUGIN_SOURCE` set to the repository's git URL: /connect tells people to install the plugin
 from it, and without it shows no source at all (the container's own path means nothing on their machines). `db:seed`
 isn't in the image: it's for the team's environment.

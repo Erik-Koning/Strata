@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { config, resetConfig, sessionSecret } from "../server/config.ts";
+import { config, resetConfig, sessionSecret, storeConfig } from "../server/config.ts";
 
 // Every secret here is made by the test itself.
 const madeUp = () => crypto.randomUUID() + crypto.randomUUID();
@@ -84,5 +84,53 @@ describe("config's session secret", () => {
     resetConfig();
     vi.stubEnv("MEMORY_API_TOKEN", madeUp());
     expect(config().authSecret).toBe(secret);
+  });
+});
+
+// The release step, `docker run --rm -e MONGODB_URI strata-web pnpm db:indexes`, runs in the production image with the
+// database's settings alone: what scripts/db-indexes.ts reaches (server/db.ts, server/indexes.ts, the provider) reads
+// storeConfig(), never config() and its session secret check (#92).
+describe("the database's settings, apart from the app's", () => {
+  beforeEach(() => {
+    resetConfig();
+    for (const name of [
+      "MEMORY_API_TOKEN",
+      "MEMORY_AI_PROVIDER",
+      "BETTER_AUTH_SECRET",
+      "BETTER_AUTH_URL",
+      "NEXT_PHASE",
+    ])
+      vi.stubEnv(name, undefined);
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("MONGODB_URI", "mongodb://127.0.0.1:1/indexes-test");
+  });
+
+  afterEach(async () => {
+    const { closeMongo } = await import("../server/db.ts");
+    await closeMongo();
+    vi.unstubAllEnvs();
+    resetConfig();
+  });
+
+  it("load in production with only MONGODB_URI", () => {
+    expect(storeConfig()).toEqual({ mongoUri: "mongodb://127.0.0.1:1/indexes-test", aiProvider: "stub" });
+  });
+
+  it("are all db:indexes needs: the database and the provider, with no session secret", async () => {
+    const { db } = await import("../server/db.ts");
+    const { provider } = await import("../server/ai/provider.ts");
+    await import("../server/indexes.ts");
+    expect(db().databaseName).toBe("indexes-test");
+    expect(provider().name).toBe("stub");
+  });
+
+  it("still leave the app's config() refusing to start without BETTER_AUTH_SECRET", () => {
+    expect(storeConfig().mongoUri).toBe("mongodb://127.0.0.1:1/indexes-test");
+    expect(() => config()).toThrow(/BETTER_AUTH_SECRET is required in production/);
+  });
+
+  it("still require MONGODB_URI", () => {
+    vi.stubEnv("MONGODB_URI", undefined);
+    expect(() => storeConfig()).toThrow(/MONGODB_URI/);
   });
 });

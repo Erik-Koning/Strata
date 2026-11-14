@@ -5,13 +5,13 @@
 // so the client connects as soon as it's made and is dropped when that fails: the next call makes a fresh one, and the
 // app works again once MongoDB answers, without a restart. A client that has connected recovers from outages itself.
 import { type Db, MongoClient } from "mongodb";
-import { config } from "./config.ts";
+import { storeConfig } from "./config.ts";
 
 const cache = globalThis as typeof globalThis & { strataMongo?: MongoClient };
 
 export function mongo(): MongoClient {
   if (cache.strataMongo) return cache.strataMongo;
-  const client = new MongoClient(config().mongoUri, {
+  const client = new MongoClient(storeConfig().mongoUri, {
     appName: "strata",
     maxPoolSize: 10,
     serverSelectionTimeoutMS: 5000,
@@ -27,7 +27,7 @@ export function mongo(): MongoClient {
 
 // The URI's database, or strata when it names none.
 export function db(): Db {
-  const name = new URL(config().mongoUri.replace(/^mongodb(\+srv)?:/, "http:")).pathname.replace(/^\//, "");
+  const name = new URL(storeConfig().mongoUri.replace(/^mongodb(\+srv)?:/, "http:")).pathname.replace(/^\//, "");
   return mongo().db(name || "strata");
 }
 
