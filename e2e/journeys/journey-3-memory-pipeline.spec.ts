@@ -3,6 +3,7 @@
 // (a retried batch adds nothing), and only what the user said in their own turn becomes active.
 import { forgetExactly, frozenOf, MemoryApi, makeKey, memoryRow, revokeKeys } from "../fixtures/app.ts";
 import { named, PROJECT } from "../fixtures/namespace.ts";
+import { NO_TOKEN, serviceToken } from "../fixtures/service.ts";
 import { expect, test } from "../fixtures/test.ts";
 import { stateFile } from "../fixtures/users.ts";
 
@@ -71,6 +72,140 @@ test("a session's events are stored once, and what the user said to remember is 
       expect(gone.status(), await gone.text()).toBe(200);
       expect(((await gone.json()) as { memories: number }).memories).toBe(2);
     }
+    await revokeKeys(page, KEY);
+  }
+});
+
+// The whole pipeline, in one run: a session's events go in (a convention the user said twice in two phrasings, a fact
+// the assistant said, and enough talk for a summary), the jobs run once as production's cron runs them, and a person
+// sees the result: one active convention (the rephrasing superseded, so it isn't shown twice), the assistant's fact a
+// candidate, both scored, the convention recalled for a related question, and the summary and the superseding in the
+// audit log. The route itself takes only the service token: a person's key is refused, and so is no token.
+test("the jobs turn a session's events into one trusted convention, a candidate fact and a summary, and only the service token runs them", {
+  tag: "@journey-3",
+}, async ({ page, request, baseURL }) => {
+  const token = serviceToken(baseURL);
+  expect(token, NO_TOKEN).toBeTruthy();
+  const KEY = "Pipeline run test";
+  const key = await makeKey(page, KEY);
+  const api = new MemoryApi(request, key);
+  const run = named(`j3p-${Date.now().toString(36)}`);
+  // The convention, said twice in other words: the same content words, ending on the same one (the stub's tokens keep
+  // their punctuation, so "deploy." and "deploy" are two words to it), land near each other in the stub's embeddings.
+  const convention = `Always run the ${run} schema check before a deploy.`;
+  const rephrased = `Run the ${run} schema check, always, before a deploy.`;
+  // The assistant's fact: "Remember that" is the cue, and the memory is what follows it.
+  const fact = `The ${run} deploy window is Tuesday morning.`;
+  const at = (i: number) => new Date(Date.UTC(2026, 10, 14, 10, 0, i * 5)).toISOString();
+  // Twelve prompts and replies: what a session needs before it's summarized in one run. The rest carry no cue word
+  // (no "always", "remember", "we decided", "I prefer"), so they make no memory.
+  const said: [role: "user" | "assistant", text: string][] = [
+    ["user", convention],
+    ["assistant", `The ${run} schema check is wired into the deploy script.`],
+    ["user", rephrased],
+    ["assistant", `Remember that ${fact.charAt(0).toLowerCase()}${fact.slice(1)}`],
+    ["user", `Good, open the ${run} build log next.`],
+    ["assistant", `The ${run} build log shows a green run.`],
+    ["user", `Then look at the migration list for ${run}.`],
+    ["assistant", `The migration list for ${run} has three entries.`],
+    ["user", `Close the ${run} ticket when that is done.`],
+    ["assistant", `The ${run} ticket is closed.`],
+    ["user", `Thanks, that is everything for ${run} today.`],
+    ["assistant", `Done; the ${run} session is wrapped up.`],
+  ];
+  const batch = said.map(([role, text], i) => ({
+    id: `${run}-${i + 1}`,
+    sessionID: run,
+    scope: { project: PROJECT },
+    kind: role === "user" ? "prompt" : "assistant",
+    payload: { role, text },
+    ts: at(i),
+  }));
+  const headers = (bearer: string | null) => ({
+    ...(bearer ? { authorization: `Bearer ${bearer}` } : {}),
+    "x-memory-client": "strata-e2e",
+  });
+  try {
+    const stored = await api.post("events", { batch });
+    expect(stored.status(), await stored.text()).toBe(202);
+    expect(await stored.json()).toEqual({ accepted: 12, duplicates: 0 });
+
+    // One pass of the jobs, as production's cron asks for it. The development server runs them on an interval too, and
+    // one run at a time: while its run holds the lock the route answers 409, so this asks again until it gets a run.
+    let ran = await request.post("/api/jobs/run", { headers: headers(token) });
+    await expect
+      .poll(
+        async () => {
+          if (ran.status() === 409) ran = await request.post("/api/jobs/run", { headers: headers(token) });
+          return ran.status();
+        },
+        { message: "a run of the jobs, once the interval's run let go of the lock", timeout: 30_000 },
+      )
+      .not.toBe(409);
+    expect(ran.status(), await ran.text()).toBe(200);
+    const report = (await ran.json()) as { status: string; stages: Record<string, { processed: number; ms: number }> };
+    expect(report.status).toBe("ok");
+    expect(Object.keys(report.stages).sort()).toEqual(["dedupe", "embed", "extract", "policy", "score", "summarize"]);
+
+    // The convention once: one of the two phrasings is kept (the twelve events share one arrival time, so which was read
+    // first is the server's to say), active, scored from its evidence (said by the user: explicit, 80%); the other is
+    // superseded and not shown beside it. The fact a candidate, inferred, waiting for a yes.
+    await page.goto("/memories");
+    const phrasings = memoryRow(page, `${run} schema check`);
+    await expect(phrasings).toHaveCount(1);
+    const kept = phrasings.first();
+    const keptText = (await kept.locator("p").first().textContent())?.trim() ?? "";
+    expect([convention, rephrased]).toContain(keptText);
+    await expect(kept.getByText("Active", { exact: true })).toBeVisible();
+    await expect(kept.getByText("convention", { exact: true })).toBeVisible();
+    await expect(kept.getByText("explicit · 80%")).toBeVisible();
+    await expect(kept.getByText(`prompt · ${run.slice(0, 8)}`)).toBeVisible();
+    const candidate = memoryRow(page, fact);
+    await expect(candidate).toBeVisible();
+    await expect(candidate.getByText("Candidate", { exact: true })).toBeVisible();
+    await expect(candidate.getByText("fact", { exact: true })).toBeVisible();
+    await expect(candidate.getByText("inferred · 40%")).toBeVisible();
+    await expect(candidate.getByRole("button", { name: "Keep" })).toBeVisible();
+    // Exactly the two with the run's name: the convention and the fact, nothing from the rest of the talk.
+    await expect(page.getByRole("listitem").filter({ hasText: run })).toHaveCount(2);
+
+    // Recalled for a related question, through the API a client calls, by its embedding: the kept phrasing only, and
+    // neither the superseded one nor the candidate.
+    const recalled = await api.post("recall", {
+      sessionID: `${run}-next`,
+      scope: { project: PROJECT },
+      query: `What do we run before a ${run} deploy?`,
+      k: 6,
+    });
+    expect(recalled.status(), await recalled.text()).toBe(200);
+    const texts = ((await recalled.json()) as { memories: { text: string }[] }).memories.map((m) => m.text);
+    expect(texts.filter((t) => t.includes(`${run} schema check`))).toEqual([keptText]);
+    expect(texts).not.toContain(fact);
+
+    // The audit log says what the jobs did to this person's memory: the session summarized, the rephrasing superseded.
+    await page.goto("/audit");
+    await expect(page.getByRole("heading", { name: "What changed, and who did it" })).toBeVisible();
+    const summarized = page.getByRole("listitem").filter({ hasText: "Summarized a session (12 messages)" });
+    await expect(summarized.first()).toBeVisible();
+    await expect(summarized.first()).toContainText(`by jobs runner · ${PROJECT}`);
+    const superseded = page
+      .getByRole("listitem")
+      .filter({ hasText: /Superseded a near-duplicate of another memory \(\d+% alike\)/ });
+    await expect(superseded.first()).toBeVisible();
+    await expect(superseded.first()).toContainText(`by jobs runner · ${PROJECT}`);
+
+    // Only the service token runs the jobs: a person's key is refused (403), and no token at all (401).
+    const asKey = await request.post("/api/jobs/run", { headers: headers(key) });
+    expect(asKey.status(), await asKey.text()).toBe(403);
+    expect(await asKey.json()).toMatchObject({ error: { code: "forbidden" } });
+    const asNobody = await request.post("/api/jobs/run", { headers: headers(null) });
+    expect(asNobody.status(), await asNobody.text()).toBe(401);
+    expect(await asNobody.json()).toMatchObject({ error: { code: "unauthorized" } });
+  } finally {
+    // What this test made goes: the three memories by their exact words, the superseded one among them, and with them
+    // their events and the summary; then the key.
+    const gone = await forgetExactly(api, { project: PROJECT }, [convention, rephrased, fact]);
+    if (gone) expect(gone.status(), await gone.text()).toBe(200);
     await revokeKeys(page, KEY);
   }
 });
