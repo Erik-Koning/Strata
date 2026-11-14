@@ -202,19 +202,10 @@ test("the jobs turn a session's events into one trusted convention, a candidate 
     expect(asNobody.status(), await asNobody.text()).toBe(401);
     expect(await asNobody.json()).toMatchObject({ error: { code: "unauthorized" } });
   } finally {
-    // What this test made goes: the three memories by their exact words (a quoted phrase matches the whole text, where a
-    // search on the run's name would split it at its hyphens), the superseded one among them, and with them their
-    // events and the summary; then the key.
-    const ids: string[] = [];
-    for (const text of [convention, rephrased, fact]) {
-      const listed = await api.post("forget", { scope: { project: PROJECT }, query: `"${text}"`, dryRun: true });
-      expect(listed.status(), await listed.text()).toBe(200);
-      ids.push(...((await listed.json()) as { ids: string[] }).ids);
-    }
-    if (ids.length) {
-      const gone = await forgetListed(api, { project: PROJECT }, { ids });
-      expect(gone.status(), await gone.text()).toBe(200);
-    }
+    // What this test made goes: the three memories by their exact words, the superseded one among them, and with them
+    // their events and the summary; then the key.
+    const gone = await forgetExactly(api, { project: PROJECT }, [convention, rephrased, fact]);
+    if (gone) expect(gone.status(), await gone.text()).toBe(200);
     await revokeKeys(page, KEY);
   }
 });
