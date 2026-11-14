@@ -83,6 +83,8 @@ export function makeServer(env: Env = process.env): Plugin {
       "chat.message": guarded(log, "chat.message", async (hookInput, output) => {
         // Capture first, so what's stored is what the user typed, before recall adds its part.
         await outbox.onUserMessage(hookInput, output);
+        // Then the frozen block, before this prompt's first model request: the system hook only reads what's kept.
+        await freeze.ensure(hookInput.sessionID);
         await recall.onUserMessage(hookInput, output);
       }),
       "experimental.chat.system.transform": guarded(log, "system", (hookInput, output) =>
