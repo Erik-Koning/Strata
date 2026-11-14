@@ -65,26 +65,42 @@ export const dedupeStage: Stage = {
     const result: StageResult = { processed: 0, changed: 0, changedIds: [] };
     if (!pending.length) return result;
 
-    // Each scope's live memories up to the newest in this batch, loaded once and kept current as this run changes them.
+    // Each scope's live memories up to the newest in this batch (the SCOPE_CAP newest of them), loaded once. A memory
+    // older than its scope's window (one kept long after it was made) gets a window of its own: the SCOPE_CAP live
+    // memories just older than it. Every window shares one copy of each memory, kept current as this run changes them.
     const newest = pending[pending.length - 1]?._id as ObjectId;
+    const known = new Map<string, Compared>();
+    const load = async (scope: Scope, below: { $lte: ObjectId } | { $lt: ObjectId }): Promise<Compared[]> =>
+      (
+        await memories()
+          .find(
+            { ...scopeOf(scope), status: { $in: [...LIVE] }, embeddingModel: model, _id: below },
+            { projection: { _id: 1, scope: 1, status: 1, embedding: 1, confidence: 1 } },
+          )
+          .sort({ _id: -1 })
+          .limit(SCOPE_CAP)
+          .toArray()
+      )
+        .reverse()
+        .map((m) => {
+          const id = m._id.toHexString();
+          const shared = known.get(id) ?? m;
+          known.set(id, shared);
+          return shared;
+        });
     const pools = new Map<string, Compared[]>();
     const pool = async (scope: Scope): Promise<Compared[]> => {
       const key = scopeKey(scope);
       let found = pools.get(key);
       if (!found) {
-        found = (
-          await memories()
-            .find(
-              { ...scopeOf(scope), status: { $in: [...LIVE] }, embeddingModel: model, _id: { $lte: newest } },
-              { projection: { _id: 1, scope: 1, status: 1, embedding: 1, confidence: 1 } },
-            )
-            .sort({ _id: -1 })
-            .limit(SCOPE_CAP)
-            .toArray()
-        ).reverse();
+        found = await load(scope, { $lte: newest });
         pools.set(key, found);
       }
       return found;
+    };
+    const windowFor = async (memory: Compared): Promise<Compared[]> => {
+      const others = await pool(memory.scope);
+      return others.some((m) => m._id.equals(memory._id)) ? others : load(memory.scope, { $lt: memory._id });
     };
 
     const supersede = async (gone: Compared, kept: Compared, similarity: number): Promise<boolean> => {
@@ -124,9 +140,11 @@ export const dedupeStage: Stage = {
     };
 
     for (const memory of pending) {
-      const others = await pool(memory.scope);
-      // The batch's own copy, so a change made earlier in this run is seen.
-      const self = others.find((m) => m._id.equals(memory._id)) ?? memory;
+      const others = await windowFor(memory);
+      // The run's own copy, so a change made earlier in this run is seen.
+      const id = memory._id.toHexString();
+      const self = known.get(id) ?? memory;
+      known.set(id, self);
       result.processed++;
       if (self.status === "candidate" || self.status === "active") {
         const older = others

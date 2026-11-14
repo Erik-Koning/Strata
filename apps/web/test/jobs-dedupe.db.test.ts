@@ -13,6 +13,7 @@ const { dedupeStage } = await import("../server/jobs/dedupe.ts");
 const { embedStage } = await import("../server/jobs/embed.ts");
 const { runPipeline } = await import("../server/jobs/runner.ts");
 const { addMemory } = await import("../server/memory/store.ts");
+const { setStatus } = await import("../server/stats.ts");
 const { db, closeMongo } = await import("../server/db.ts");
 const { ensureIndexes } = await import("../server/indexes.ts");
 const { memories, audits } = await import("../server/collections.ts");
@@ -171,6 +172,67 @@ describe("near-duplicates", () => {
     expect((await embedStage.run({ runId, limit: 500 })).changed).toBe(1);
     expect(await dedupe()).toMatchObject({ processed: 1, changed: 2 });
     expect(await get(newer._id)).toMatchObject({ status: "superseded", supersedes: older._id });
+  });
+});
+
+describe("a candidate a person keeps", () => {
+  it("is compared again once kept, and supersedes the older candidates near it", async () => {
+    const older = await add("Tabs, not spaces, for indentation.", "candidate");
+    const newer = await add("Use tabs, not spaces, for indentation.", "candidate");
+    expect((await dedupe()).changed).toBe(0);
+    expect(await get(newer._id)).toMatchObject({ dedupedModel: "stub/256" });
+
+    expect(await setStatus(scope.user, newer._id.toHexString(), "active")).toBe(true);
+    expect(await get(newer._id)).toMatchObject({ status: "active", dedupedModel: null });
+    expect(await dedupe()).toMatchObject({ processed: 1, changed: 2 });
+    expect(await get(older._id)).toMatchObject({ status: "superseded", supersedes: newer._id });
+    expect(await get(newer._id)).toMatchObject({ status: "active", dedupedModel: "stub/256" });
+  });
+
+  it("is compared again when memory_save says the same words", async () => {
+    const older = await add("Tabs, not spaces, for indentation.", "candidate");
+    const newer = await add("Use tabs, not spaces, for indentation.", "candidate");
+    await dedupe();
+    const saved = await addMemory({
+      scope,
+      kind: "convention",
+      text: newer.text,
+      status: "active",
+      trust: "explicit",
+      confidence: 0.8,
+      provenance: { sessionID: "s-dedupe", messageID: null, eventId: "dd-save", source: "tool" },
+    });
+    expect(saved).toMatchObject({ created: false, memory: { _id: newer._id, status: "active", dedupedModel: null } });
+    expect(await dedupe()).toMatchObject({ processed: 1, changed: 2 });
+    expect(await get(older._id)).toMatchObject({ status: "superseded", supersedes: newer._id });
+  });
+
+  it("is compared with the memories just older than it, past the scope's 5000 newest", async () => {
+    const older = await add("Tabs, not spaces, for indentation.", "candidate");
+    const kept = await add("Use tabs, not spaces, for indentation.", "candidate");
+    await dedupe();
+    // 5001 newer memories of the same scope, already compared, near nothing.
+    const template = (await get(older._id)) as NonNullable<Awaited<ReturnType<typeof get>>>;
+    const filler = Array.from({ length: 5001 }, (_, i) => {
+      const embedding = Array.from({ length: 256 }, () => Math.random() - 0.5);
+      return {
+        ...template,
+        _id: new ObjectId(),
+        text: `Filler fact number ${i}.`,
+        textKey: `filler fact number ${i}`,
+        status: "active" as const,
+        embedding,
+        dedupedModel: "stub/256",
+      };
+    });
+    await memories().insertMany(filler);
+    const latest = await add("The API returns money in cents.", "active");
+
+    await setStatus(scope.user, kept._id.toHexString(), "active");
+    expect(await dedupe()).toMatchObject({ processed: 2, changed: 2 });
+    expect(await get(older._id)).toMatchObject({ status: "superseded", supersedes: kept._id });
+    expect(await get(kept._id)).toMatchObject({ status: "active", dedupedModel: "stub/256" });
+    expect(await get(latest._id)).toMatchObject({ status: "active", dedupedModel: "stub/256" });
   });
 });
 

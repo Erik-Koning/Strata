@@ -139,7 +139,14 @@ export async function setStatus(userId: string, id: string, status: "active" | "
   if (!ObjectId.isValid(id)) return false;
   const result = await memories().updateOne(
     { _id: new ObjectId(id), "scope.org": DEFAULT_ORG, "scope.user": userId },
-    { $set: { status, ...(status === "active" ? { trust: "explicit" } : {}), updatedAt: new Date() } },
+    // Kept (or restored): dedupe compares it again (dedupedModel cleared), now as an active memory.
+    {
+      $set: {
+        status,
+        ...(status === "active" ? { trust: "explicit", dedupedModel: null } : {}),
+        updatedAt: new Date(),
+      },
+    },
   );
   return result.modifiedCount === 1;
 }

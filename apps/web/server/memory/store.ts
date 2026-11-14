@@ -31,9 +31,10 @@ export async function addMemory(input: NewMemory): Promise<{ memory: MemoryDoc; 
     if (existing.status === "candidate" && input.status === "active") {
       await memories().updateOne(
         { _id: existing._id },
-        { $set: { status: "active", trust: input.trust, updatedAt: new Date() } },
+        // Now active, so dedupe compares it again (server/jobs/dedupe.ts).
+        { $set: { status: "active", trust: input.trust, dedupedModel: null, updatedAt: new Date() } },
       );
-      return { memory: { ...existing, status: "active", trust: input.trust }, created: false };
+      return { memory: { ...existing, status: "active", trust: input.trust, dedupedModel: null }, created: false };
     }
     return { memory: existing, created: false };
   }
