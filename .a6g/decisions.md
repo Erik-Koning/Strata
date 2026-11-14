@@ -1,0 +1,7 @@
+# Decisions
+
+One line each: the question, the decision, and the direction or earlier decision it follows.
+
+- What the OpenCode plugin's behaviour is modelled on → The Claude Code client (clients/claude-code) is the reference for every plugin behaviour: outbox, freeze, recall, compaction, tools. The plugin maps those onto the real @opencode-ai/plugin API, recorded in docs/architecture.md. Because The brief's rules for both clients are the same and the Claude Code client was proven in a real session (architecture.md); the brief's sketch is shorthand (notes.md). (planner, d1)
+- How the memory pipeline is scheduled → The stages run inside the web app behind POST /api/jobs/run (service token only), on an interval in development and from the host's cron in production; no separate worker process. Because The brief's foundation proposal (jobs inside the web app via a protected route), which the operator agreed. (planner, d2, task 14)
+- How long each kind of memory lives before policy archives it → Expiry comes from kind and trust: explicit preferences and conventions live long, facts medium, inferred candidates short; superseded memories are archived after a grace period. Nothing becomes active without a person's action (Keep or memory_save). Because The brief: only user-turn content auto-promotes to active; trust in what's recalled over coverage (direction). Exact durations are the builder's within #16 and are recorded in docs/architecture.md. (planner, d3, task 16)
