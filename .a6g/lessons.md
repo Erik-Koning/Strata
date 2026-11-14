@@ -1,0 +1,1 @@
+- The a6g guard reads the whole command, task bodies included: a path to the operator's own OpenCode data or config directories in any argument refuses the entire command and nothing in it runs. Describe them by reference to notes.md's never-rule instead, and build the task graph in small commands so a refusal loses little.
