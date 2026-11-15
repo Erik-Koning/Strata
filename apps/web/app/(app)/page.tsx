@@ -1,7 +1,7 @@
 import { ArrowRight, Cable, CircleDashed, MessagesSquare, Sparkles, Zap } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
-import { KindChip, StatusChip } from "../../components/chips.tsx";
+import { KindChip, projectLabel, StatusChip } from "../../components/chips.tsx";
 import { FrozenPreview } from "../../components/frozen.tsx";
 import { Ago } from "../../components/time.tsx";
 import { DEFAULT_ORG } from "../../server/api-auth.ts";
@@ -122,7 +122,7 @@ export default async function OverviewPage() {
                     <div className="mt-2 flex flex-wrap items-center gap-1.5">
                       <StatusChip status={m.status} />
                       <KindChip kind={m.kind} />
-                      <span className="chip chip-mono">{m.scope.project}</span>
+                      <span className="chip chip-mono">{projectLabel(m.scope.project)}</span>
                       <Ago at={m.createdAt.toISOString()} className="ml-auto text-[12.5px] text-ink-3" />
                     </div>
                   </li>
