@@ -28,7 +28,13 @@ export default async function OverviewPage() {
   const first = viewer.name.split(/\s+/)[0] ?? viewer.name;
 
   const tiles = [
-    { label: "Active memories", value: stats.active, icon: Sparkles, hint: "given to new sessions" },
+    {
+      label: "Active memories",
+      value: stats.active,
+      icon: Sparkles,
+      hint: "given to new sessions",
+      href: "/memories?status=active",
+    },
     {
       label: "Candidates",
       value: stats.candidates,
