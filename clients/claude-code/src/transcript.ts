@@ -1,8 +1,10 @@
 // Claude Code's transcript (one JSON object a line) as the plain messages the compress route takes: what the user typed
 // and what Claude wrote. Tool calls and their results are left out, so a tool's output never passes for something the
-// user said (a tool result arrives in a line of type "user").
+// user said (a tool result arrives in a line of type "user"). Each message is redacted whole and only then cut, so a
+// secret straddling the cut can't lose the tail its pattern needs and slip through.
 import { readFileSync } from "node:fs";
 import type { TranscriptMessage } from "@strata/contracts";
+import { redact } from "@strata/contracts/redact";
 
 const MAX_MESSAGES = 400;
 const MAX_CHARS = 8000;
@@ -29,7 +31,7 @@ export function parseTranscript(jsonl: string): TranscriptMessage[] {
     if (entry.isMeta === true || (entry.type !== "user" && entry.type !== "assistant")) continue;
     const role = entry.message?.role;
     if (role !== "user" && role !== "assistant") continue;
-    const text = textOf(entry.message?.content).trim();
+    const text = redact(textOf(entry.message?.content).trim());
     if (!text) continue;
     messages.push({
       role,

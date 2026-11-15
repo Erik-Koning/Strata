@@ -310,7 +310,7 @@ function parseTranscript(jsonl) {
     if (entry.isMeta === true || entry.type !== "user" && entry.type !== "assistant") continue;
     const role = entry.message?.role;
     if (role !== "user" && role !== "assistant") continue;
-    const text = textOf(entry.message?.content).trim();
+    const text = redact(textOf(entry.message?.content).trim());
     if (!text) continue;
     messages.push({
       role,
