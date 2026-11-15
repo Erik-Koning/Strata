@@ -25,3 +25,7 @@
 - Localhost cookies are shared across ports: one member's sign-in on its own preview replaces another's session. Expect it and sign in again rather than file a bug.
 - A builder's own `next dev` can fall into the reload loop too (a pages-shots run then produces nothing); clearing `apps/web/.next/dev` and `e2e/.auth` in its worktree fixes it.
 - Many `a6g task` commands in one shell call exceed the 120 s tool timeout: batch a handful at a time.
+- The merge queue's `--rebased-from` shortcut refuses on any `git range-diff` difference, context lines included: a rebase across a change to the same file's neighbourhood costs a review round even when the branch's own change is identical.
+- A task folded into another (`blocked --waits-on … --then close`) flips back to `proposed` when the waited-on task is sent back for changes: re-fold it, or expect the approver to ask about it.
+- The guard refuses `git checkout <base> -- <file>` even inside a scratch copy: a reviewer that needs the base version of a file makes a second detached copy (`git worktree`-free: `git clone --shared` or `git archive`) under `.a6g/run/scratch/`.
+- The verify right after a restart or a MongoDB crash is unreliable for the same reason as after a reset (the HMR loop): pages 0/8 and auth.setup timeouts with a green suite mean the environment, not the merge. Check `tail .a6g/run/env/app.log | cut -c1-60 | sort | uniq -c` and run `a6g env restart` while the loop is live.
