@@ -4,10 +4,11 @@ import type { MemoryStatus } from "@strata/contracts";
 // (the memories, the summaries made from them, and their words in the captured events) is counted and shown before
 // anything changes, and the person confirms once.
 import { Archive, CheckCircle2, LoaderCircle, RotateCcw, Trash2, X } from "lucide-react";
-import { useRef, useState, useTransition } from "react";
+import { type ReactNode, useEffect, useRef, useState, useTransition } from "react";
 import { KindChip, StatusChip } from "../../../components/chips.tsx";
 import { Ago } from "../../../components/time.tsx";
 import { changeStatus, confirmForget, previewForget } from "./actions.ts";
+import { landingOrder } from "./focus.ts";
 
 export interface MemoryRow {
   id: string;
@@ -27,7 +28,13 @@ type Preview = Counts & { confirm: string | null };
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 
-export function MemoryList({ rows }: { rows: MemoryRow[] }) {
+// Where focus goes when an action finishes: the row acted on if it's still listed (its status button), else the first
+// of `next` still listed, else the row now at `index`, else the "Forgot…" line, else the empty state.
+type Landing = { row: string | null; next: string[]; index: number };
+
+// `empty` is what shows when there are no rows. It renders here, not in the page, so the list keeps its state (the
+// "Forgot…" line, where focus goes) when the last row leaves it.
+export function MemoryList({ rows, empty }: { rows: MemoryRow[]; empty: ReactNode }) {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [targets, setTargets] = useState<string[]>([]);
   const [counts, setCounts] = useState<Preview | null>(null);
@@ -37,6 +44,38 @@ export function MemoryList({ rows }: { rows: MemoryRow[] }) {
   const [pending, start] = useTransition();
   const dialog = useRef<HTMLDialogElement>(null);
   const keep = useRef<HTMLButtonElement>(null);
+  const list = useRef<HTMLUListElement>(null);
+  const status = useRef<HTMLDivElement>(null);
+  const emptied = useRef<HTMLDivElement>(null);
+  const landing = useRef<Landing | null>(null);
+
+  const planLanding = (row: string | null, removed: string[]) => {
+    const ids = rows.map((r) => r.id);
+    landing.current = { row, next: landingOrder(ids, removed), index: Math.max(0, ids.indexOf(removed[0] ?? "")) };
+  };
+
+  // The action's transition ends once the page has the new rows, so this runs with them in the DOM. The control that
+  // was used has usually gone (with its row, or disabled while it ran), which would leave focus on the page's body.
+  useEffect(() => {
+    const plan = landing.current;
+    if (pending || !plan) return;
+    landing.current = null;
+    const rowEl = (id: string) => list.current?.querySelector<HTMLLIElement>(`li[data-memory="${id}"]`) ?? null;
+    if (plan.row) {
+      const own = rowEl(plan.row);
+      if (own?.contains(document.activeElement)) return;
+      const action = own?.querySelector<HTMLButtonElement>("button[data-status-action]");
+      if (action) return action.focus();
+    }
+    for (const id of plan.next) {
+      const control = rowEl(id)?.querySelector<HTMLElement>("input, button");
+      if (control) return control.focus();
+    }
+    const items = list.current?.querySelectorAll("li[data-memory]");
+    const fallback = items?.[Math.min(plan.index, items.length - 1)]?.querySelector<HTMLElement>("input, button");
+    if (fallback) return fallback.focus();
+    (status.current ?? emptied.current)?.focus();
+  }, [pending]);
 
   const toggle = (id: string) =>
     setSelected((prev) => {
@@ -61,9 +100,11 @@ export function MemoryList({ rows }: { rows: MemoryRow[] }) {
   const doForget = () => {
     if (pending || !counts?.confirm) return;
     const confirm = counts.confirm;
+    planLanding(null, targets);
     start(async () => {
       const result = await confirmForget(confirm);
       if (!result.ok) {
+        landing.current = null;
         keep.current?.focus();
         setCounts(null);
         setRecounted(true);
@@ -78,13 +119,20 @@ export function MemoryList({ rows }: { rows: MemoryRow[] }) {
   // The preview found nothing of these in the person's scope (forgotten already, say): Forget stays off, and says why.
   const nothing = counts !== null && !counts.confirm;
 
+  const setStatusOf = (id: string, to: "active" | "archived") => {
+    planLanding(id, [id]);
+    start(async () => void (await changeStatus(id, to)));
+  };
+
   const all = rows.length > 0 && rows.every((r) => selected.has(r.id));
 
   return (
     <>
       {done ? (
         <div
+          ref={status}
           role="status"
+          tabIndex={-1}
           className="mb-4 flex items-center gap-3 rounded-[12px] bg-accent-soft px-4 py-3 text-[14px] text-accent-text"
         >
           <CheckCircle2 size={17} aria-hidden />
@@ -98,93 +146,103 @@ export function MemoryList({ rows }: { rows: MemoryRow[] }) {
         </div>
       ) : null}
 
-      <div className="card overflow-hidden">
-        <div className="flex min-h-12 items-center gap-3 border-line border-b bg-surface-2/60 px-4 py-2">
-          <label className="flex min-h-11 items-center gap-2.5 text-[13.5px] text-ink-2">
-            <input
-              type="checkbox"
-              className="size-4 accent-[var(--accent)]"
-              checked={all}
-              onChange={() => setSelected(all ? new Set() : new Set(rows.map((r) => r.id)))}
-            />
-            {selected.size ? `${selected.size} selected` : "Select all on this page"}
-          </label>
-          {selected.size ? (
-            <button type="button" className="btn btn-sm ml-auto text-danger" onClick={() => askForget([...selected])}>
-              <Trash2 size={14} aria-hidden /> Forget {selected.size}…
-            </button>
-          ) : null}
-        </div>
-        <ul className="divide-y divide-line">
-          {rows.map((m) => (
-            <li
-              key={m.id}
-              className={`grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-2 px-4 py-4 sm:grid-cols-[auto_minmax(0,1fr)_auto] ${m.status === "candidate" ? "bg-amber-soft/40" : ""}`}
-            >
-              <label className="check-hit mt-[-10px]">
-                <input
-                  type="checkbox"
-                  className="size-4 accent-[var(--accent)]"
-                  checked={selected.has(m.id)}
-                  onChange={() => toggle(m.id)}
-                  aria-label={`Select: ${m.text.slice(0, 60)}`}
-                />
-              </label>
-              <div className="min-w-0 flex-1">
-                <p className="whitespace-pre-wrap text-[15px] leading-relaxed">{m.text}</p>
-                <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-                  <StatusChip status={m.status} />
-                  <KindChip kind={m.kind} />
-                  <span className="chip" title="How far it's trusted, by where it came from">
-                    {m.trust} · {Math.round(m.confidence * 100)}%
-                  </span>
-                  <span className="chip chip-mono" title="Project">
-                    {m.project === "*" ? "all projects" : m.project}
-                  </span>
-                  <span className="chip chip-mono" title="Where it came from">
-                    {m.source}
-                    {m.sessionID ? ` · ${m.sessionID.slice(0, 8)}` : ""}
-                  </span>
-                  <Ago at={m.createdAt} className="text-[12.5px] text-ink-3 sm:ml-auto" />
+      {rows.length ? (
+        <div className="card overflow-hidden">
+          <div className="flex min-h-12 items-center gap-3 border-line border-b bg-surface-2/60 px-4 py-2">
+            <label className="flex min-h-11 items-center gap-2.5 text-[13.5px] text-ink-2">
+              <input
+                type="checkbox"
+                className="size-4 accent-[var(--accent)]"
+                checked={all}
+                onChange={() => setSelected(all ? new Set() : new Set(rows.map((r) => r.id)))}
+              />
+              {selected.size ? `${selected.size} selected` : "Select all on this page"}
+            </label>
+            {selected.size ? (
+              <button type="button" className="btn btn-sm ml-auto text-danger" onClick={() => askForget([...selected])}>
+                <Trash2 size={14} aria-hidden /> Forget {selected.size}…
+              </button>
+            ) : null}
+          </div>
+          <ul ref={list} className="divide-y divide-line">
+            {rows.map((m) => (
+              <li
+                key={m.id}
+                data-memory={m.id}
+                className={`grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-2 px-4 py-4 sm:grid-cols-[auto_minmax(0,1fr)_auto] ${m.status === "candidate" ? "bg-amber-soft/40" : ""}`}
+              >
+                <label className="check-hit mt-[-10px]">
+                  <input
+                    type="checkbox"
+                    className="size-4 accent-[var(--accent)]"
+                    checked={selected.has(m.id)}
+                    onChange={() => toggle(m.id)}
+                    aria-label={`Select: ${m.text.slice(0, 60)}`}
+                  />
+                </label>
+                <div className="min-w-0 flex-1">
+                  <p className="whitespace-pre-wrap text-[15px] leading-relaxed">{m.text}</p>
+                  <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                    <StatusChip status={m.status} />
+                    <KindChip kind={m.kind} />
+                    <span className="chip" title="How far it's trusted, by where it came from">
+                      {m.trust} · {Math.round(m.confidence * 100)}%
+                    </span>
+                    <span className="chip chip-mono" title="Project">
+                      {m.project === "*" ? "all projects" : m.project}
+                    </span>
+                    <span className="chip chip-mono" title="Where it came from">
+                      {m.source}
+                      {m.sessionID ? ` · ${m.sessionID.slice(0, 8)}` : ""}
+                    </span>
+                    <Ago at={m.createdAt} className="text-[12.5px] text-ink-3 sm:ml-auto" />
+                  </div>
                 </div>
-              </div>
-              <div className="col-start-2 flex flex-wrap gap-1 sm:col-start-auto sm:flex-nowrap sm:items-start">
-                {m.status === "candidate" ? (
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    disabled={pending}
-                    onClick={() => start(async () => void (await changeStatus(m.id, "active")))}
-                  >
-                    <CheckCircle2 size={14} aria-hidden /> Keep
+                <div className="col-start-2 flex flex-wrap gap-1 sm:col-start-auto sm:flex-nowrap sm:items-start">
+                  {m.status === "candidate" ? (
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      data-status-action
+                      disabled={pending}
+                      onClick={() => setStatusOf(m.id, "active")}
+                    >
+                      <CheckCircle2 size={14} aria-hidden /> Keep
+                    </button>
+                  ) : m.status === "archived" ? (
+                    <button
+                      type="button"
+                      className="btn btn-quiet btn-sm"
+                      data-status-action
+                      disabled={pending}
+                      onClick={() => setStatusOf(m.id, "active")}
+                    >
+                      <RotateCcw size={14} aria-hidden /> Restore
+                    </button>
+                  ) : m.status === "active" ? (
+                    <button
+                      type="button"
+                      className="btn btn-quiet btn-sm"
+                      data-status-action
+                      disabled={pending}
+                      onClick={() => setStatusOf(m.id, "archived")}
+                    >
+                      <Archive size={14} aria-hidden /> Archive
+                    </button>
+                  ) : null}
+                  <button type="button" className="btn btn-quiet btn-sm text-danger" onClick={() => askForget([m.id])}>
+                    <Trash2 size={14} aria-hidden /> Forget
                   </button>
-                ) : m.status === "archived" ? (
-                  <button
-                    type="button"
-                    className="btn btn-quiet btn-sm"
-                    disabled={pending}
-                    onClick={() => start(async () => void (await changeStatus(m.id, "active")))}
-                  >
-                    <RotateCcw size={14} aria-hidden /> Restore
-                  </button>
-                ) : m.status === "active" ? (
-                  <button
-                    type="button"
-                    className="btn btn-quiet btn-sm"
-                    disabled={pending}
-                    onClick={() => start(async () => void (await changeStatus(m.id, "archived")))}
-                  >
-                    <Archive size={14} aria-hidden /> Archive
-                  </button>
-                ) : null}
-                <button type="button" className="btn btn-quiet btn-sm text-danger" onClick={() => askForget([m.id])}>
-                  <Trash2 size={14} aria-hidden /> Forget
-                </button>
-              </div>
-            </li>
-          ))}
-        </ul>
-      </div>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : (
+        <div ref={emptied} tabIndex={-1} className="rounded-[14px]">
+          {empty}
+        </div>
+      )}
 
       <dialog
         ref={dialog}
