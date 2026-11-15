@@ -32,11 +32,15 @@ export function KeyMaker({ origin }: { origin: string }) {
             <ShieldAlert size={16} aria-hidden className="shrink-0" /> Copy it now: “{state.name}” is shown only this
             once.
           </p>
-          <div className="mt-3 flex items-center gap-2 rounded-[10px] border border-line bg-surface p-1 pr-1.5">
-            <ScrollRegion as="code" label="Your new key" className={`${CODE_REGION} whitespace-nowrap`}>
+          {/* The row wraps like the caption's below: where the key can't have 18rem beside Copy key (phones), the
+              button drops below it and the key gets the row's whole width. */}
+          <div className="mt-3 flex flex-wrap items-center gap-2 rounded-[10px] border border-line bg-surface p-1 pr-1.5">
+            <ScrollRegion as="code" label="Your new key" className={`${CODE_REGION} basis-[18rem] whitespace-nowrap`}>
               {state.key}
             </ScrollRegion>
-            <CopyButton text={state.key} label="Copy key" />
+            <div className="ml-auto shrink-0">
+              <CopyButton text={state.key} label="Copy key" />
+            </div>
           </div>
           {/* Copy sits in the caption's row, above the block, so it never covers the snippet's text at any width.
               The row wraps: where the caption can't have 18rem beside the button, the button drops below it.
