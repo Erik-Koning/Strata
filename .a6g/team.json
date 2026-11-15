@@ -2,7 +2,7 @@
   "$schema": "https://raw.githubusercontent.com/Erik-Koning/Anything-Factory/main/schema/team.schema.json",
   "name": "agentic-memory",
   "title": "Strata",
-  "factory": "0.8.7",
+  "factory": "0.8.9",
   "owner": "erik@ridenet.ca",
   "operator": {
     "technical": true,
