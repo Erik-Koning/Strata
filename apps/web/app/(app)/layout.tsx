@@ -15,7 +15,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
     .toUpperCase();
   return (
     <div className="md:grid md:min-h-dvh md:grid-cols-[248px_minmax(0,1fr)]">
-      <aside className="sticky top-0 z-10 flex items-center justify-between gap-3 border-line border-b bg-bg/90 px-4 py-2.5 backdrop-blur md:h-dvh md:flex-col md:items-stretch md:justify-start md:gap-8 md:border-r md:border-b-0 md:px-4 md:py-6">
+      <aside className="sticky top-0 z-10 flex items-center max-md:h-(--topbar-h) justify-between gap-3 border-line border-b bg-bg/90 px-4 py-2.5 backdrop-blur md:h-dvh md:flex-col md:items-stretch md:justify-start md:gap-8 md:border-r md:border-b-0 md:px-4 md:py-6">
         <div className="max-md:[&_span.text-\[16px\]]:hidden">
           <Wordmark />
         </div>
