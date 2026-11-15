@@ -111,7 +111,11 @@ function runSandbox(port: number, args: string[], extraEnv: Record<string, strin
   });
 }
 
-describe("scripts/oc-sandbox.sh", () => {
+// Each test spawns the sandbox script and waits for it: 1-3 s on a quiet machine, past vitest's 5 s default when
+// the Mac is loaded (merge 98's gate failed twice that way). The bound is explicit and still finite: a hang fails here.
+const SPAWN_TIMEOUT_MS = 30_000;
+
+describe("scripts/oc-sandbox.sh", { timeout: SPAWN_TIMEOUT_MS }, () => {
   test("starts opencode in an empty environment with every home under the sandbox's run folder", async () => {
     const port = await freePort();
     const result = runSandbox(port, ["run", "hello"]);
