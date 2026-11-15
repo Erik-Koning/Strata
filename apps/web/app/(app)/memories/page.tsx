@@ -6,6 +6,7 @@ import { listMemories, overview } from "../../../server/stats.ts";
 import { requireViewer } from "../../../server/viewer.ts";
 import { PageHeader } from "../page-header.tsx";
 import { AddMemory } from "./add-memory.tsx";
+import { emptyCopy } from "./empty.ts";
 import { MemoryList, type MemoryRow } from "./memory-list.tsx";
 
 export const metadata: Metadata = { title: "Memories" };
@@ -58,7 +59,7 @@ export default async function MemoriesPage({ searchParams }: PageProps<"/memorie
     sessionID: m.provenance?.sessionID ?? null,
     createdAt: m.createdAt.toISOString(),
   }));
-  const filtered = Boolean(id !== undefined || q || project || kind !== "all" || status !== "all");
+  const empty = emptyCopy({ q, kind, project, status });
 
   return (
     <>
@@ -142,20 +143,14 @@ export default async function MemoriesPage({ searchParams }: PageProps<"/memorie
         empty={
           <div className="card px-6 py-12 text-center">
             <p className="font-semibold text-[16px]">
-              {id !== undefined
-                ? "That memory isn't kept any more"
-                : filtered
-                  ? "Nothing matches these filters"
-                  : "Nothing remembered yet"}
+              {id !== undefined ? "That memory isn't kept any more" : empty.title}
             </p>
             <p className="mx-auto mt-1.5 max-w-md text-[14px] text-ink-3">
               {id !== undefined
                 ? "It was forgotten after that entry was written, so its text is gone. The audit log still says what happened to it."
-                : filtered
-                  ? "Try another search, or clear the filters to see everything."
-                  : "Memories appear as your sessions tell Claude what to keep (“we always use pnpm here”), or when you add one above."}
+                : empty.body}
             </p>
-            {filtered ? (
+            {id !== undefined || empty.clear ? (
               <Link href="/memories" className="btn btn-sm mt-4">
                 {id !== undefined ? "Show every memory" : "Clear filters"}
               </Link>

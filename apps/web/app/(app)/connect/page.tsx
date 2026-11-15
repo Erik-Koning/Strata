@@ -49,7 +49,9 @@ export default async function ConnectPage() {
         title="Connect Claude Code"
         lede="Four steps, about a minute. The plugin captures what matters from your sessions, gives Claude what it should remember, and never changes bytes it already sent, so the prompt cache holds."
       />
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
+      {/* minmax(0,1fr) below lg too, not the implicit auto column: a long key name truncates in its card instead of
+          widening the page. */}
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
         <ol className="card p-6 sm:p-8">
           <Step n={1} title="Make an API key">
             <KeyMaker origin={origin} />

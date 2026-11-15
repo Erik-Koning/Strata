@@ -5,7 +5,7 @@ import type { MemoryStatus } from "@strata/contracts";
 // before anything changes, and the person confirms once.
 import { Archive, CheckCircle2, LoaderCircle, RotateCcw, Trash2, X } from "lucide-react";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState, useTransition } from "react";
-import { KindChip, StatusChip } from "../../../components/chips.tsx";
+import { KindChip, projectLabel, StatusChip } from "../../../components/chips.tsx";
 import { ScrollRegion } from "../../../components/scroll-region.tsx";
 import { Ago } from "../../../components/time.tsx";
 import { changeStatus, confirmForget, previewForget } from "./actions.ts";
@@ -143,6 +143,13 @@ export function MemoryList({ rows, empty }: { rows: MemoryRow[]; empty: ReactNod
     start(async () => void (await changeStatus(id, to)));
   };
 
+  // Dismiss takes the "Forgot…" line, and the button with it, out of the page: focus goes on to the list's first
+  // control (select all), or to the empty state when nothing is listed, not to the page's body.
+  const dismiss = () => {
+    (list.current?.parentElement?.querySelector<HTMLElement>("input, button") ?? emptied.current)?.focus();
+    setDone(null);
+  };
+
   const all = rows.length > 0 && rows.every((r) => selected.has(r.id));
 
   return (
@@ -159,7 +166,7 @@ export function MemoryList({ rows, empty }: { rows: MemoryRow[]; empty: ReactNod
             Forgot {plural(done.memories, "memory", "memories")}, {plural(done.summaries, "summary", "summaries")} and{" "}
             {plural(done.events, "captured event")}. It's in the audit log.
           </span>
-          <button type="button" className="btn btn-quiet btn-sm" onClick={() => setDone(null)} aria-label="Dismiss">
+          <button type="button" className="btn btn-quiet btn-sm" onClick={dismiss} aria-label="Dismiss">
             <X size={15} aria-hidden />
           </button>
         </div>
@@ -208,7 +215,7 @@ export function MemoryList({ rows, empty }: { rows: MemoryRow[]; empty: ReactNod
                       {m.trust} · {Math.round(m.confidence * 100)}%
                     </span>
                     <span className="chip chip-mono" title="Project">
-                      {m.project === "*" ? "all projects" : m.project}
+                      {projectLabel(m.project)}
                     </span>
                     <span className="chip chip-mono" title="Where it came from">
                       {m.source}
