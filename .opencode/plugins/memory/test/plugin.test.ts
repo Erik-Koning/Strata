@@ -76,6 +76,8 @@ describe("a session through the skeleton", () => {
     await host.tool("ses_1", "bash", { command: "ls" });
     await host.emit({ type: "session.idle", properties: { sessionID: "ses_1" } });
     const second = await host.prompt("ses_1", "And what about tests?");
+    // No summary from the API: compaction then leaves OpenCode's prompt as it was (compaction.test.ts has the rest).
+    fake.summary = null;
     const compacted = await host.compact("ses_1");
     expect(compacted).toEqual({ context: [], prompt: undefined });
     expect(first.request.system).toEqual([BASE_SYSTEM]);

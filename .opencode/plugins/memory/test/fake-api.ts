@@ -25,6 +25,8 @@ export interface FakeApi {
   events: Map<string, MemoryEvent>;
   frozen: MemoryHit[];
   recalled: MemoryHit[];
+  // What POST /api/memory/compress answers with (null: the API had no summary).
+  summary: string | null;
   // "up" answers; "fail" answers 500 to everything; "hang" never answers; "garbage" answers 200 with a wrong shape.
   mode: "up" | "fail" | "hang" | "garbage";
   // When set, a real forget (by confirm) is refused with this, as the API refuses a lapsed or mismatched confirm.
@@ -61,6 +63,7 @@ export async function startFakeApi(port = 0): Promise<FakeApi> {
     events: new Map(),
     frozen: [],
     recalled: [],
+    summary: "A summary.",
     mode: "up",
     forgetRefusal: null,
     delays: {},
@@ -121,7 +124,7 @@ export async function startFakeApi(port = 0): Promise<FakeApi> {
         case "POST /api/memory/recall":
           return send(res, 200, { memories: api.recalled });
         case "POST /api/memory/compress":
-          return send(res, 200, { summary: "A summary." });
+          return send(res, 200, { summary: api.summary });
         case "POST /api/memory/save": {
           const { text, kind } = body as { text: string; kind?: string };
           return send(res, 201, { memory: { _id: "6750a00000000000000000ff", kind: kind ?? "fact", text } });
