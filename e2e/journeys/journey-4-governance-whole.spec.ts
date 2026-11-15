@@ -179,8 +179,14 @@ for (const [device, viewport] of Object.entries(VIEWPORTS)) {
         expect(recalled).not.toContain(said);
         expect(recalled).not.toContain(added);
 
-        // The audit log, newest first: the forget with its counts, the keep, the save, the key.
-        await page.getByRole("link", { name: "Audit log" }).click();
+        // The result offers the forgets in the audit log (#260), and the sidebar the whole log: two links, one page.
+        await expect(page.getByRole("status").getByRole("link", { name: "audit log" })).toHaveAttribute(
+          "href",
+          "/audit?show=forgets",
+        );
+        // The audit log, newest first: the forget with its counts, the keep, the save, the key. The sidebar's link
+        // opens the whole log (the result's shows only forgets), so it's the one a person takes to see all four.
+        await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Audit log" }).click();
         await expect(page.getByRole("heading", { name: "What changed, and who did it" })).toBeVisible();
         const entries = page.getByRole("listitem");
         await expect(entries.first()).toContainText("Forgot 2 memories, with 0 summaries and 1 event");
