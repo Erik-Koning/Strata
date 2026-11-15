@@ -117,8 +117,8 @@ export default async function MemoriesPage({ searchParams }: PageProps<"/memorie
           <Link
             key={s.value}
             href={href({ status: s.value, page: 1 })}
-            aria-current={status === s.value ? "page" : undefined}
-            className={`chip chip-link ${status === s.value ? "bg-ink text-bg" : "hover:bg-sunk"}`}
+            aria-current={id === undefined && status === s.value ? "page" : undefined}
+            className={`chip chip-link ${id === undefined && status === s.value ? "bg-ink text-bg" : "hover:bg-sunk"}`}
           >
             {s.label}
           </Link>
@@ -126,7 +126,7 @@ export default async function MemoriesPage({ searchParams }: PageProps<"/memorie
         <span className="ml-auto self-center text-[13px] text-ink-3">{total.toLocaleString()} found</span>
       </nav>
 
-      {id !== undefined ? (
+      {id !== undefined && rows.length ? (
         <div className="card mb-4 flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-3">
           <p className="min-w-0 flex-1 text-[14px] text-ink-2">
             Showing the one memory an audit entry is about, whatever its status.
