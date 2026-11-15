@@ -3,7 +3,13 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Ago } from "../../../components/time.tsx";
 import type { AuditDoc } from "../../../server/collections.ts";
-import { AUDIT_FILTERS, AUDIT_PAGE_SIZE, type AuditFilter, auditTrail } from "../../../server/stats.ts";
+import {
+  AUDIT_FILTERS,
+  AUDIT_PAGE_SIZE,
+  type AuditFilter,
+  type AuditSubject,
+  auditTrail,
+} from "../../../server/stats.ts";
 import { requireViewer } from "../../../server/viewer.ts";
 import { PageHeader } from "../page-header.tsx";
 
@@ -77,6 +83,75 @@ function describe(entry: AuditDoc): { icon: typeof Trash2; text: string; tone: s
   }
 }
 
+// "A fact", "An …": a forgotten memory named by its kind alone.
+const aKind = (kind: unknown) => {
+  const word = typeof kind === "string" && kind ? kind : "memory";
+  return `${/^[aeiou]/i.test(word) ? "An" : "A"} ${word}`;
+};
+
+// Which memory an entry is about. While the memory is still the person's, a short excerpt of its words that opens it
+// on /memories (by its id: nothing from a memory goes in a URL); once forgotten, that its words aren't kept. A forget
+// names only what is safe about what went: its kind, project and when it was made.
+function Subjects({ entry, subjects }: { entry: AuditDoc; subjects: Record<string, AuditSubject> }) {
+  const d = entry.detail as Record<string, unknown>;
+  if (entry.action === "memory.forget") {
+    const gone = Array.isArray(d.forgotten)
+      ? (d.forgotten as { kind?: unknown; project?: unknown; createdAt?: unknown }[]).slice(0, 3)
+      : [];
+    const more = entry.targetIds.length - gone.length;
+    return (
+      <div className="mt-1 text-[13px] text-ink-3">
+        {gone.length ? (
+          <ul className="grid gap-0.5">
+            {gone.map((m, i) => (
+              <li key={i}>
+                {aKind(m.kind)}
+                {typeof m.project === "string" && m.project ? ` in ${m.project}` : ""}
+                {typeof m.createdAt === "string" ? (
+                  <>
+                    , made <Ago at={m.createdAt} />
+                  </>
+                ) : null}
+              </li>
+            ))}
+            {gone.length && more > 0 ? <li>and {n(more, "more memory", "more memories")}</li> : null}
+          </ul>
+        ) : null}
+        <p className={gone.length ? "mt-0.5" : undefined}>The forgotten text isn&rsquo;t kept.</p>
+      </div>
+    );
+  }
+  if (!["memory.save", "memory.promote", "memory.archive", "memory.supersede"].includes(entry.action)) return null;
+  const label = (id: string) =>
+    entry.action !== "memory.supersede" ? "" : id === d.superseded ? "Superseded: " : id === d.kept ? "Kept: " : "";
+  return (
+    <ul className="mt-2 grid gap-1.5">
+      {entry.targetIds.map((id) => {
+        const subject = subjects[id];
+        return (
+          <li key={id}>
+            {subject ? (
+              <Link
+                href={`/memories?id=${id}`}
+                className="block rounded-[8px] border border-line px-3 py-2 text-[13.5px] text-ink-2 transition-colors hover:border-line-strong hover:bg-sunk max-sm:min-h-11"
+              >
+                <span className="sr-only">Open the memory: </span>
+                {label(id) ? <span className="text-ink-3">{label(id)}</span> : null}
+                <span className="break-words">“{subject.excerpt}”</span>
+              </Link>
+            ) : (
+              <p className="text-[13px] text-ink-3">
+                {label(id)}
+                {label(id) ? "since forgotten" : "Since forgotten"}, so its text isn&rsquo;t kept.
+              </p>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 const FILTERS: { value: AuditFilter; label: string; empty: string }[] = [
   { value: "all", label: "Everything", empty: "Nothing recorded yet" },
   { value: "forgets", label: "Forgets", empty: "Nothing forgotten yet" },
@@ -96,6 +171,7 @@ export default async function AuditPage({ searchParams }: PageProps<"/audit">) {
     total,
     page,
     pages,
+    subjects,
   } = await auditTrail(viewer.userId, { page: Number(one(params.page) ?? 1) || 1, filter });
   const href = (change: { show?: AuditFilter; page?: number }) => {
     const next = new URLSearchParams();
@@ -152,6 +228,7 @@ export default async function AuditPage({ searchParams }: PageProps<"/audit">) {
                         : e.actor.label}
                     {e.scope && "project" in e.scope && e.scope.project ? ` · ${e.scope.project}` : ""}
                   </p>
+                  <Subjects entry={e} subjects={subjects} />
                 </div>
                 <Ago at={e.ts.toISOString()} className="flex-none text-[12.5px] text-ink-3" />
               </li>

@@ -12,7 +12,7 @@ process.env.MONGODB_URI = runDatabaseUri();
 process.env.MEMORY_AI_PROVIDER = "stub";
 
 const { addMemory } = await import("../server/memory/store.ts");
-const { setStatus, auditTrail } = await import("../server/stats.ts");
+const { setStatus, auditTrail, listMemories, excerpt, EXCERPT_CHARS } = await import("../server/stats.ts");
 const { audit, userActor } = await import("../server/audit.ts");
 const { saveMemory } = await import("../server/memory/save.ts");
 const { forgetConfirmed, forgetDryRun } = await import("../server/memory/forget.ts");
@@ -232,7 +232,7 @@ describe("the audit page's trail pages, newest first, and filters by what was do
     expect((await auditTrail("lin", { page: 0, pageSize: 50 })).page).toBe(1);
     expect((await auditTrail("lin", { page: Number.NaN })).page).toBe(1);
     const empty = await auditTrail("nobody", { page: 4 });
-    expect(empty).toEqual({ rows: [], total: 0, page: 1, pages: 1 });
+    expect(empty).toEqual({ rows: [], total: 0, page: 1, pages: 1, subjects: {} });
   });
 
   it("filters to forgets or to keys, a key's actions included, and ignores a filter that isn't one", async () => {
@@ -246,5 +246,117 @@ describe("the audit page's trail pages, newest first, and filters by what was do
     expect(keys.rows.every((e) => e.action === "key.create")).toBe(true);
     expect((await auditTrail("lin", { filter: "memories" })).total).toBe(120 - 9 - 5);
     expect((await auditTrail("lin", { filter: "constructor" as "all" })).total).toBe(120);
+  });
+});
+
+describe("the audit page names the memory each entry is about (task #147)", () => {
+  const owner = { org: "default", user: "lin" };
+  const forgetIds = async (ids: string[]) => {
+    const dry = await forgetDryRun({ actor, owner, ids });
+    await forgetConfirmed({ actor, owner, confirm: dry.confirm ?? "" });
+  };
+
+  it("names a memory still kept by an excerpt of its words, in any status, keyed by its id", async () => {
+    const kept = await add("Branch names start with the ticket number.", "candidate");
+    const archived = await add("Avoid default exports.", "active");
+    await setStatus("lin", kept, "active");
+    await setStatus("lin", archived, "archived");
+    const { subjects } = await auditTrail("lin");
+    expect(subjects[kept]).toEqual({
+      excerpt: "Branch names start with the ticket number.",
+      kind: "convention",
+      status: "active",
+    });
+    expect(subjects[archived]).toMatchObject({ excerpt: "Avoid default exports.", status: "archived" });
+  });
+
+  it("tells two saves of the same kind apart, and names neither once forgotten", async () => {
+    const a = await saveMemory({
+      actor,
+      scope,
+      text: "Deploys happen on Tuesdays.",
+      kind: "fact",
+      sessionID: null,
+      source: "manual",
+    });
+    const b = await saveMemory({
+      actor,
+      scope,
+      text: "The API runs on port 4000.",
+      kind: "fact",
+      sessionID: null,
+      source: "manual",
+    });
+    const ids = [a._id.toHexString(), b._id.toHexString()];
+    const before = await auditTrail("lin");
+    expect(ids.map((id) => before.subjects[id]?.excerpt)).toEqual([
+      "Deploys happen on Tuesdays.",
+      "The API runs on port 4000.",
+    ]);
+    await forgetIds([ids[0]!]);
+    const after = await auditTrail("lin");
+    expect(after.subjects[ids[0]!]).toBeUndefined();
+    expect(after.subjects[ids[1]!]).toBeDefined();
+    // The save entry for the forgotten memory is still there; only its words are gone from what the page gets.
+    expect(after.rows.filter((e) => e.action === "memory.save")).toHaveLength(2);
+    expect(JSON.stringify(after)).not.toContain("Tuesdays");
+  });
+
+  it("a forget records the kind, project and age of what went, never its words", async () => {
+    const id = await add("Staging deploys need a ticket.", "active");
+    const made = (await memories().findOne({ _id: new ObjectId(id) }))?.createdAt;
+    await forgetIds([id]);
+    const entry = await audits().findOne({ action: "memory.forget" });
+    expect(entry?.detail.forgotten).toEqual([
+      { kind: "convention", project: "acme/api", createdAt: made?.toISOString() },
+    ]);
+    expect(JSON.stringify(entry)).not.toContain("Staging");
+    expect((await auditTrail("lin")).subjects).toEqual({});
+  });
+
+  it("never names someone else's memory, even when an entry in the person's trail points at it", async () => {
+    const { memory } = await addMemory({
+      scope: { ...scope, user: "sam" },
+      kind: "fact",
+      text: "Sam's private note.",
+      status: "active",
+      trust: "explicit",
+      confidence: 0.9,
+      provenance: { sessionID: null, messageID: null, eventId: null, source: "manual" },
+    });
+    await audit({ actor, action: "memory.save", targetIds: [memory._id.toHexString()], scope: owner, detail: {} });
+    expect((await auditTrail("lin")).subjects).toEqual({});
+  });
+
+  it("names both memories of a supersede, and none of a compress or a key", async () => {
+    const gone = await add("Use tabs.", "archived");
+    const kept = await add("Indent with tabs.", "active");
+    const summary = new ObjectId().toHexString();
+    await audit({
+      actor,
+      action: "memory.supersede",
+      targetIds: [gone, kept],
+      scope: owner,
+      detail: { superseded: gone, kept },
+    });
+    await audit({ actor, action: "memory.compress", targetIds: [summary], scope: owner, detail: {} });
+    expect(Object.keys((await auditTrail("lin")).subjects).sort()).toEqual([gone, kept].sort());
+  });
+
+  it("keeps an excerpt short, on a word boundary, on one line", () => {
+    expect(excerpt("  Two\n  lines ")).toBe("Two lines");
+    const long = excerpt("word ".repeat(100));
+    expect(long.length).toBeLessThanOrEqual(EXCERPT_CHARS + 1);
+    expect(long.endsWith("word…")).toBe(true);
+    expect(excerpt("x".repeat(300))).toBe(`${"x".repeat(EXCERPT_CHARS)}…`);
+  });
+
+  it("the memories page shows one memory by id, whatever its status, and nothing for a bad or someone else's id", async () => {
+    const archived = await add("Avoid default exports.", "archived");
+    await add("Keep functions small.", "active");
+    const one = await listMemories("lin", { id: archived });
+    expect(one.rows.map((m) => m._id.toHexString())).toEqual([archived]);
+    expect((await listMemories("lin", { id: "not-an-id" })).total).toBe(0);
+    expect((await listMemories("sam", { id: archived })).total).toBe(0);
   });
 });
