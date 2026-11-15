@@ -1,6 +1,6 @@
 // Journey 4, end to end, as a person lives it (task #19): sign up, make an API key on /connect, have a session remembered,
 // add a memory by hand, read each memory's scope, status, trust and provenance in the list, keep a candidate and see it
-// become active, then forget two memories at once: the dialog counts the memories, the summaries and the captured events
+// become active, then forget two memories at once: the dialog quotes them and counts the memories, the summaries and the captured events
 // that go before anything does; afterwards they're gone and the audit log shows the forget with the same counts (rubric 5
 // and 6). Once at desktop width and once at phone width, each run on an account of its own.
 //
@@ -143,6 +143,11 @@ for (const [device, viewport] of Object.entries(VIEWPORTS)) {
         const dialog = page.getByRole("dialog");
         await expect(dialog).toBeVisible();
         await expect(dialog.getByRole("heading", { name: "Forget 2 memories?" })).toBeVisible();
+        // Rubric 5: it lists the two memories it would remove, in their own words, and only those.
+        const quoted = dialog.getByRole("region", { name: "Memories to forget" });
+        await expect(quoted.getByRole("listitem")).toHaveCount(2);
+        await expect(quoted.getByText(added, { exact: true })).toBeVisible();
+        await expect(quoted.getByText(said, { exact: true })).toBeVisible();
         await expect(dialog.getByText("This can't be undone:")).toBeVisible();
         const count = (label: string) =>
           dialog.getByRole("listitem").filter({ hasText: label }).locator(".tabular-nums");
