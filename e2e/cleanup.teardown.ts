@@ -4,7 +4,12 @@
 // helper), then the sign-in states those accounts gave, which are dead once the accounts are gone. Nothing of another
 // namespace is touched: another run, or the seed, may be using it.
 //
-// It isn't run by the page checks, which run the auth project alone (a6g pages), so their states stay for them.
+// The page checks (a6g pages) run the auth project alone and never this, and they reuse any state file younger than
+// the factory's limit (12 hours) instead of signing in again. Against the team's dev server a state outlives the
+// sign-in it holds: without BETTER_AUTH_SECRET the server signs its session cookies with a secret drawn at random for
+// each process (apps/web/server/config.ts sessionSecret), so a state saved before the app was restarted (after every
+// merge) is refused after it ("ended at /sign-in … the app didn't take the sign-in", #295). Removing every state here,
+// the run's own and those an earlier page run left, is what makes the next page check sign in fresh: keep it unconditional.
 import { spawnSync } from "node:child_process";
 import { rmSync } from "node:fs";
 import { fileURLToPath } from "node:url";
