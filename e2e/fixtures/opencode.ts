@@ -13,6 +13,7 @@ import { createServer as createHttpServer, type IncomingMessage, type Server } f
 import { connect, createServer as createNetServer } from "node:net";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import type { MemoryApi } from "./app.ts";
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const SANDBOX = resolve(ROOT, "scripts", "oc-sandbox.sh");
@@ -143,6 +144,33 @@ export async function startRelay(apiBase: string): Promise<Relay> {
         server.close(() => done());
       }),
   };
+}
+
+// Warms the two routes the plugin calls on a turn's budget, before the first turn. The plugin gives POST
+// /api/memory/recall and GET /api/memory/frozen 800 ms each and fails open (MS in .opencode/plugins/memory/api.ts):
+// that's the product's rule, and the spec asserts the frozen block on turn 1 under it. On a cold database (right after
+// `a6g env reset`, or a database `db:indexes` just made) the first recall and the first frozen each take over a second:
+// the collections and the search index are read for the first time (#296: 1411 ms and 1354 ms, the routes already
+// compiled). So the spec would fail open on an environmental first query, not on the product. One recall and one frozen
+// here, for the run's own project and a sessionID of their own, discarded: both routes are read-only (routes.ts
+// postRecall/getFrozen write nothing, and frozen ignores the sessionID), so they leave no state the spec reads, and
+// turn 1 then measures the budget on a served route. Nothing else moves: no retry, no wait, no wider budget.
+export async function warmMemoryApi(api: MemoryApi, project: string): Promise<void> {
+  const sessionID = `warm-up-${Date.now()}`;
+  const [recall, frozen] = await Promise.all([
+    api.post("recall", { sessionID, scope: { project }, query: "warm-up" }),
+    api.get("frozen", { sessionID, project }),
+  ]);
+  for (const [route, response] of [
+    ["POST /api/memory/recall", recall],
+    ["GET /api/memory/frozen", frozen],
+  ] as const) {
+    if (!response.ok()) {
+      throw new Error(
+        `warming ${route} before the first turn: the API answered ${response.status()} ${await response.text()}`,
+      );
+    }
+  }
 }
 
 export interface SandboxOptions {

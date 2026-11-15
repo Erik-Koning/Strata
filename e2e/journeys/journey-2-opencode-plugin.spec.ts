@@ -17,6 +17,7 @@ import {
   startSandbox,
   stubRequests,
   until,
+  warmMemoryApi,
 } from "../fixtures/opencode.ts";
 import { expect, test } from "../fixtures/test.ts";
 import { stateFile } from "../fixtures/users.ts";
@@ -82,6 +83,11 @@ test.describe("a developer's OpenCode session, in the sandbox", () => {
       const saved = await api.post("save", { scope, text: before, kind: "convention" });
       expect(saved.status(), await saved.text()).toBe(201);
       const beforeId = ((await saved.json()) as { memory: { _id: string } }).memory._id;
+
+      // Recall and frozen once, discarded, so turn 1's 800 ms budget is measured on a served route and not on a
+      // database's first query (#296: a cold database after a reset took over a second for each, and the plugin
+      // failed open as the brief says it must).
+      await warmMemoryApi(api, project);
 
       // The outbox's target is refused until it has tried more than once: the API is "down".
       relay.refuse.add("/api/memory/events");
