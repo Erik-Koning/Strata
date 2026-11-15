@@ -21,6 +21,8 @@
   --amber: #9a5800;
   --amber-soft: #f6ead8;
   --danger: #b42318;
+  --danger-hover: #9e1f15;
+  --danger-ink: #ffffff;
   --danger-soft: #fbe5e2;
   --focus: #0a7558;
   --shadow: 0 1px 0 rgb(17 22 20 / 4%), 0 8px 24px -16px rgb(17 22 20 / 18%);
@@ -47,6 +49,8 @@
     --amber: #f0b04d;
     --amber-soft: rgb(240 176 77 / 12%);
     --danger: #ff7b6f;
+    --danger-hover: #ff978d;
+    --danger-ink: #0b0e0d;
     --danger-soft: rgb(255 123 111 / 12%);
     --focus: #5fe0b5;
     --shadow: 0 1px 0 rgb(0 0 0 / 30%), 0 12px 32px -18px rgb(0 0 0 / 70%);
@@ -72,6 +76,7 @@
   --color-amber: var(--amber);
   --color-amber-soft: var(--amber-soft);
   --color-danger: var(--danger);
+  --color-danger-ink: var(--danger-ink);
   --color-danger-soft: var(--danger-soft);
   --font-sans: var(--font-plex-sans), ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: var(--font-plex-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -162,10 +167,12 @@ h3 {
   .btn-danger {
     background: var(--danger);
     border-color: transparent;
-    color: #fff;
+    color: var(--danger-ink);
   }
+  /* Dark ink on the light coral in dark mode, like the primary button on jade: white there is 2.5:1. Hover moves
+     away from the ink in each scheme (darker in light, lighter in dark) so the label keeps AA. */
   .btn-danger:hover {
-    background: color-mix(in srgb, var(--danger) 88%, black);
+    background: var(--danger-hover);
   }
   .btn-quiet {
     border-color: transparent;
