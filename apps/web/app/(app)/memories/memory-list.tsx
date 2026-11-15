@@ -1,9 +1,10 @@
 "use client";
 import type { MemoryStatus } from "@strata/contracts";
+import { Archive, CheckCircle2, LoaderCircle, RotateCcw, Trash2, X } from "lucide-react";
 // The memories, with what each one is and where it came from in view, and forgetting done deliberately: what goes
 // (the memories, quoted, the summaries made from them, and their words in the captured events) is shown and counted
 // before anything changes, and the person confirms once.
-import { Archive, CheckCircle2, LoaderCircle, RotateCcw, Trash2, X } from "lucide-react";
+import Link from "next/link";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState, useTransition } from "react";
 import { KindChip, projectLabel, StatusChip } from "../../../components/chips.tsx";
 import { plural } from "../../../components/plural.ts";
@@ -13,6 +14,7 @@ import { Ago } from "../../../components/time.tsx";
 import { changeStatus, confirmForget, previewForget } from "./actions.ts";
 import { landingOrder } from "./focus.ts";
 import { keepLabel, quotedTexts } from "./forget-quote.ts";
+import { type StatusChange, statusNote } from "./status-note.ts";
 
 export interface MemoryRow {
   id: string;
@@ -29,13 +31,15 @@ export interface MemoryRow {
 
 type Counts = { memories: number; summaries: number; events: number };
 type Preview = Counts & { confirm: string | null };
+// What the status line says: what a forget removed, or which status change happened (and whether it did).
+type Done = ({ kind: "forgot" } & Counts) | { kind: StatusChange; ok: boolean };
 
 // Where focus goes when an action finishes: the row acted on if it's still listed (its status button), else the first
-// of `next` still listed, else the row now at `index`, else the "Forgot…" line, else the empty state.
+// of `next` still listed, else the row now at `index`, else the status line, else the empty state.
 type Landing = { row: string | null; next: string[]; index: number };
 
 // `empty` is what shows when there are no rows. It renders here, not in the page, so the list keeps its state (the
-// "Forgot…" line, where focus goes) when the last row leaves it.
+// status line, where focus goes) when the last row leaves it.
 export function MemoryList({ rows, empty }: { rows: MemoryRow[]; empty: ReactNode }) {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [targets, setTargets] = useState<string[]>([]);
@@ -47,7 +51,7 @@ export function MemoryList({ rows, empty }: { rows: MemoryRow[]; empty: ReactNod
   const [counts, setCounts] = useState<Preview | null>(null);
   // Set when a confirm had lapsed (or was spent) and the dialog counted again: the person checks the new counts.
   const [recounted, setRecounted] = useState(false);
-  const [done, setDone] = useState<Counts | null>(null);
+  const [done, setDone] = useState<Done | null>(null);
   const [pending, start] = useTransition();
   const dialog = useRef<HTMLDialogElement>(null);
   const keep = useRef<HTMLButtonElement>(null);
@@ -132,18 +136,26 @@ export function MemoryList({ rows, empty }: { rows: MemoryRow[]; empty: ReactNod
       }
       dialog.current?.close();
       setSelected(new Set());
-      setDone(result);
+      setDone({ kind: "forgot", ...result });
     });
   };
   // The preview found nothing of these in the person's scope (forgotten already, say): Forget stays off, and says why.
   const nothing = counts !== null && !counts.confirm;
 
-  const setStatusOf = (id: string, to: "active" | "archived") => {
+  // The line is cleared as the change starts, so a second "Archived 1 memory" is announced again rather than left as
+  // unchanged text; focus still lands on the row acted on or the next one, and the line is announced, not focused.
+  const setStatusOf = (id: string, to: "active" | "archived", change: StatusChange) => {
     planLanding(id, [id]);
-    start(async () => void (await changeStatus(id, to)));
+    setDone(null);
+    start(async () => {
+      const ok = await changeStatus(id, to);
+      setDone({ kind: change, ok });
+    });
   };
 
-  // Dismiss takes the "Forgot…" line, and the button with it, out of the page: focus goes on to the list's first
+  const note = done && done.kind !== "forgot" ? statusNote(done.kind, done.ok) : null;
+
+  // Dismiss takes the status line, and the button with it, out of the page: focus goes on to the list's first
   // control (select all), or to the empty state when nothing is listed, not to the page's body.
   const dismiss = () => {
     (list.current?.parentElement?.querySelector<HTMLElement>("input, button") ?? emptied.current)?.focus();
@@ -154,23 +166,39 @@ export function MemoryList({ rows, empty }: { rows: MemoryRow[]; empty: ReactNod
 
   return (
     <>
-      {done ? (
-        <div
-          ref={status}
-          role="status"
-          tabIndex={-1}
-          className="mb-4 flex items-center gap-3 rounded-[12px] bg-accent-soft px-4 py-3 text-[14px] text-accent-text"
-        >
-          <CheckCircle2 size={17} aria-hidden />
-          <span className="flex-1">
-            Forgot {plural(done.memories, "memory", "memories")}, {plural(done.summaries, "summary", "summaries")} and{" "}
-            {plural(done.events, "captured event")}. It's in the audit log.
-          </span>
-          <button type="button" className="btn btn-quiet btn-sm" onClick={dismiss} aria-label="Dismiss">
-            <X size={15} aria-hidden />
-          </button>
-        </div>
-      ) : null}
+      {/* The live region stays in the page, so a line put into it is announced without taking focus from the rows. */}
+      <div role="status">
+        {done ? (
+          <div
+            ref={status}
+            tabIndex={-1}
+            className="mb-4 flex items-center gap-3 rounded-[12px] bg-accent-soft px-4 py-3 text-[14px] text-accent-text"
+          >
+            <CheckCircle2 size={17} aria-hidden className="shrink-0" />
+            <span className="flex-1">
+              {done.kind === "forgot" ? (
+                <>
+                  Forgot {plural(done.memories, "memory", "memories")}, {plural(done.summaries, "summary", "summaries")}{" "}
+                  and {plural(done.events, "captured event")}. It's in the audit log.
+                </>
+              ) : note ? (
+                <>
+                  {note.before}
+                  {note.link ? (
+                    <Link href={note.link.href} className="font-semibold underline underline-offset-2">
+                      {note.link.label}
+                    </Link>
+                  ) : null}
+                  {note.after}
+                </>
+              ) : null}
+            </span>
+            <button type="button" className="btn btn-quiet btn-sm" onClick={dismiss} aria-label="Dismiss">
+              <X size={15} aria-hidden />
+            </button>
+          </div>
+        ) : null}
+      </div>
 
       {rows.length ? (
         <div className="card overflow-hidden">
@@ -236,7 +264,7 @@ export function MemoryList({ rows, empty }: { rows: MemoryRow[]; empty: ReactNod
                       className="btn btn-sm"
                       data-status-action
                       disabled={pending}
-                      onClick={() => setStatusOf(m.id, "active")}
+                      onClick={() => setStatusOf(m.id, "active", "kept")}
                     >
                       <CheckCircle2 size={14} aria-hidden /> Keep
                     </button>
@@ -246,7 +274,7 @@ export function MemoryList({ rows, empty }: { rows: MemoryRow[]; empty: ReactNod
                       className="btn btn-quiet btn-sm"
                       data-status-action
                       disabled={pending}
-                      onClick={() => setStatusOf(m.id, "active")}
+                      onClick={() => setStatusOf(m.id, "active", "restored")}
                     >
                       <RotateCcw size={14} aria-hidden /> Restore
                     </button>
@@ -256,7 +284,7 @@ export function MemoryList({ rows, empty }: { rows: MemoryRow[]; empty: ReactNod
                       className="btn btn-quiet btn-sm"
                       data-status-action
                       disabled={pending}
-                      onClick={() => setStatusOf(m.id, "archived")}
+                      onClick={() => setStatusOf(m.id, "archived", "archived")}
                     >
                       <Archive size={14} aria-hidden /> Archive
                     </button>
