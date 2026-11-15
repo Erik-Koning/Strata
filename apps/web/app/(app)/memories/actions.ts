@@ -60,6 +60,8 @@ export async function changeStatus(id: string, status: "active" | "archived") {
 export interface AddState {
   error: string | null;
   saved: number;
+  // What was typed, when the save was refused: React resets the form after its action, so the form shows this again.
+  draft?: { text: string; kind: string; project: string };
 }
 
 export async function addMemory(prev: AddState, form: FormData): Promise<AddState> {
@@ -67,9 +69,10 @@ export async function addMemory(prev: AddState, form: FormData): Promise<AddStat
   const text = String(form.get("text") ?? "").trim();
   const kindRaw = String(form.get("kind") ?? "fact");
   const project = String(form.get("project") ?? "").trim() || ALL_PROJECTS;
+  const draft = { text: String(form.get("text") ?? ""), kind: kindRaw, project: String(form.get("project") ?? "") };
   if (text.length < 3)
-    return { error: "Write the memory first: a sentence your agents should keep.", saved: prev.saved };
-  if (text.length > 4000) return { error: "Keep it under 4,000 characters.", saved: prev.saved };
+    return { error: "Write the memory first: a sentence your agents should keep.", saved: prev.saved, draft };
+  if (text.length > 4000) return { error: "Keep it under 4,000 characters.", saved: prev.saved, draft };
   const kind: MemoryKind = (MEMORY_KINDS as readonly string[]).includes(kindRaw) ? (kindRaw as MemoryKind) : "fact";
   await indexesReady();
   await saveMemory({
