@@ -10,6 +10,10 @@ import { stateFile } from "../fixtures/users.ts";
 // The tester's account: a spec never writes to the member's, which the page checks photograph.
 test.use({ storageState: stateFile("tester") });
 
+// The provenance chip shows a long session id as its start and its end (components/session.tsx shortSession: the first 4
+// characters, an ellipsis, the last 6); the whole id follows it hidden, so the match stays a substring, never exact.
+const shortSession = (id: string) => (id.length <= 13 ? id : `${id.slice(0, 4)}…${id.slice(-6)}`);
+
 test("a session's events are stored once, and what the user said to remember is active with its session as provenance", {
   tag: "@journey-3",
 }, async ({ page, request }) => {
@@ -53,7 +57,7 @@ test("a session's events are stored once, and what the user said to remember is 
     await expect(row).toBeVisible();
     await expect(row.getByText("Active", { exact: true })).toBeVisible();
     await expect(row.getByText("decision", { exact: true })).toBeVisible();
-    await expect(row.getByText(`prompt · ${run.slice(0, 8)}`)).toBeVisible();
+    await expect(row.getByText(`prompt · ${shortSession(run)}`)).toBeVisible();
 
     // The assistant's words are only a candidate: not in the frozen block, waiting for a yes.
     expect(active.map((m) => m.text)).not.toContain(said);
@@ -159,7 +163,7 @@ test("the jobs turn a session's events into one trusted convention, a candidate 
     await expect(kept.getByText("Active", { exact: true })).toBeVisible();
     await expect(kept.getByText("convention", { exact: true })).toBeVisible();
     await expect(kept.getByText("explicit · 80%")).toBeVisible();
-    await expect(kept.getByText(`prompt · ${run.slice(0, 8)}`)).toBeVisible();
+    await expect(kept.getByText(`prompt · ${shortSession(run)}`)).toBeVisible();
     const candidate = memoryRow(page, fact);
     await expect(candidate).toBeVisible();
     await expect(candidate.getByText("Candidate", { exact: true })).toBeVisible();
