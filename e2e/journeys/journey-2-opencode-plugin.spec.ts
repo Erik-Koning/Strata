@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { forgetListed, MemoryApi, makeKey, revokeKeys } from "../fixtures/app.ts";
 import { named, PROJECT } from "../fixtures/namespace.ts";
 import {
+  listening,
   OpenCodeClient,
   type Relayed,
   ROOT,
@@ -213,8 +214,13 @@ test.describe("a developer's OpenCode session, in the sandbox", () => {
         "the outbox should deliver the whole session (the last prompt, the transcript and the compaction summary)",
         60_000,
       );
+      // Stopping takes the whole sandbox with it: the script, OpenCode and the stub it started. Nothing is left listening
+      // on the run's ports (an earlier fixture left both under PID 1 every run).
+      const { ports } = sandbox;
       await sandbox.stop();
       sandbox = null;
+      expect(await listening(ports.opencode), "opencode still listens after stop()").toBe(false);
+      expect(await listening(ports.stub), "the stub provider still listens after stop()").toBe(false);
       const { events, answers } = acknowledged(relay.calls);
       expect(events.length).toBeGreaterThanOrEqual(delivered.events.length);
       const ids = events.map((e) => e.id);

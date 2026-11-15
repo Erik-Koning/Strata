@@ -10,13 +10,27 @@
 // sandbox's environment (the script passes MEMORY_* through), never on a command line.
 import { type ChildProcess, spawn } from "node:child_process";
 import { createServer as createHttpServer, type IncomingMessage, type Server } from "node:http";
-import { createServer as createNetServer } from "node:net";
+import { connect, createServer as createNetServer } from "node:net";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const SANDBOX = resolve(ROOT, "scripts", "oc-sandbox.sh");
 export const STUB_MODEL = { providerID: "stub", modelID: "stub-1" };
+
+// Whether something on this machine accepts a connection on the port.
+export function listening(port: number): Promise<boolean> {
+  return new Promise((done) => {
+    const socket = connect({ port, host: "127.0.0.1" });
+    const settle = (open: boolean) => {
+      socket.destroy();
+      done(open);
+    };
+    socket.setTimeout(1_000, () => settle(false));
+    socket.once("connect", () => settle(true));
+    socket.once("error", () => settle(false));
+  });
+}
 
 export function freePort(): Promise<number> {
   return new Promise((done, fail) => {
@@ -145,10 +159,33 @@ export interface Sandbox {
   url: string;
   // The stub model provider's address (its record is GET <stubUrl>/_stub/requests).
   stubUrl: string;
+  // The two ports the run took: OpenCode's and the stub's. After stop(), nothing listens on either.
+  ports: { opencode: number; stub: number };
   // Everything the sandbox script and opencode printed so far.
   output(): string;
+  // Stops the whole sandbox (the script, opencode and the stub it started) and fails if anything is left listening.
   stop(): Promise<void>;
 }
+
+// Whether a whole process group still has a member. `kill -0` on a group fails with ESRCH only once every member is gone.
+function groupAlive(pgid: number): boolean {
+  try {
+    process.kill(-pgid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function signalGroup(pgid: number, signal: NodeJS.Signals): void {
+  try {
+    process.kill(-pgid, signal);
+  } catch {
+    // ESRCH: nobody left in the group.
+  }
+}
+
+const sleep = (ms: number) => new Promise((tick) => setTimeout(tick, ms));
 
 // What the stub model provider recorded for one model request (scripts/stub-provider.ts, RecordedRequest).
 export interface StubRequest {
@@ -183,10 +220,16 @@ export async function startSandbox(options: SandboxOptions): Promise<Sandbox> {
     MEMORY_PROJECT: options.project,
     NO_COLOR: "1",
   });
+  // The script is three processes: bash, which waits on a subshell that execs opencode, and the stub it starts in the
+  // background. A signal to bash alone stops nothing: bash runs a trapped signal only once its foreground child has
+  // exited, and a SIGKILL after that leaves opencode and the stub running under PID 1 (the reviewer found nine such
+  // pairs). So the script leads a process group of its own (detached), and stop() signals the group: every member gets
+  // the SIGTERM at once.
   const child: ChildProcess = spawn(SANDBOX, ["serve", "--port", String(port), "--hostname", "127.0.0.1"], {
     cwd: ROOT,
     env,
     stdio: ["ignore", "pipe", "pipe"],
+    detached: true,
   });
   let output = "";
   child.stdout?.on("data", (chunk: Buffer) => {
@@ -199,27 +242,60 @@ export async function startSandbox(options: SandboxOptions): Promise<Sandbox> {
   child.on("exit", (code, signal) => {
     exit.seen = { code, signal };
   });
+  child.on("error", (error) => {
+    output += `\n[spawn] ${error.message}\n`;
+    exit.seen ??= { code: null, signal: null };
+  });
+  const ports = { opencode: port, stub: stubPort };
+  const pgid = child.pid;
 
-  const stop = (): Promise<void> =>
-    new Promise((done) => {
-      if (exit.seen || child.exitCode !== null) return done();
-      const timer = setTimeout(() => {
-        child.kill("SIGKILL");
-      }, 10_000);
-      child.once("exit", () => {
-        clearTimeout(timer);
-        done();
-      });
-      // SIGTERM: opencode disposes its plugins (the outbox's last flush) and exits; the script stops the stub it started.
-      child.kill("SIGTERM");
-    });
+  const stillListening = async (): Promise<string[]> => {
+    const open: string[] = [];
+    if (await listening(ports.opencode)) open.push(`opencode on ${ports.opencode}`);
+    if (await listening(ports.stub)) open.push(`the stub provider on ${ports.stub}`);
+    return open;
+  };
+
+  const stop = async (): Promise<void> => {
+    if (pgid) {
+      // SIGTERM to the whole group: opencode disposes its plugins (the outbox's last flush) and exits, the stub exits,
+      // and bash, its child gone, runs its trap and exits. SIGKILL to whoever is still there after 10 s, then once more
+      // for anything a member spawned in the meantime.
+      signalGroup(pgid, "SIGTERM");
+      const deadline = Date.now() + 10_000;
+      while (groupAlive(pgid) && Date.now() < deadline) await sleep(100);
+      if (groupAlive(pgid)) {
+        signalGroup(pgid, "SIGKILL");
+        const hard = Date.now() + 5_000;
+        while (groupAlive(pgid) && Date.now() < hard) await sleep(100);
+      }
+    }
+    // The ports have to be free, whatever happened to the processes: a run that leaves a server behind is a failure.
+    const deadline = Date.now() + 5_000;
+    let open = await stillListening();
+    while (open.length > 0 && Date.now() < deadline) {
+      await sleep(200);
+      open = await stillListening();
+    }
+    if (open.length > 0) {
+      throw new Error(
+        `the sandbox was stopped but something still listens: ${open.join(", ")} (process group ${pgid} ` +
+          `${groupAlive(pgid ?? 0) ? "still has members" : "is gone"}). The sandbox said:\n${output.trim()}`,
+      );
+    }
+  };
 
   const startMs = options.startMs ?? 180_000;
   const started = Date.now();
   while (!/opencode server listening on/.test(output)) {
     if (exit.seen) {
+      // The script is gone; whatever it started (the stub, opencode) must go with it before this run is reported.
+      const leftover = await stop().then(
+        () => "",
+        (error: unknown) => `\n${error instanceof Error ? error.message : String(error)}`,
+      );
       throw new Error(
-        `the sandbox exited (code ${exit.seen.code}, signal ${exit.seen.signal}) before opencode listened:\n${output.trim()}`,
+        `the sandbox exited (code ${exit.seen.code}, signal ${exit.seen.signal}) before opencode listened:\n${output.trim()}${leftover}`,
       );
     }
     if (Date.now() - started > startMs) {
@@ -229,9 +305,9 @@ export async function startSandbox(options: SandboxOptions): Promise<Sandbox> {
           `opencode-ai from npm: see .a6g/run/opencode/install.log). The sandbox said:\n${output.trim()}`,
       );
     }
-    await new Promise((tick) => setTimeout(tick, 200));
+    await sleep(200);
   }
-  return { url: `http://127.0.0.1:${port}`, stubUrl, output: () => output, stop };
+  return { url: `http://127.0.0.1:${port}`, stubUrl, ports, output: () => output, stop };
 }
 
 // A permission OpenCode asked a person for (its `permission.asked` event in 1.19.5).
