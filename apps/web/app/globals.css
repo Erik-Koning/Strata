@@ -27,8 +27,9 @@
   --focus: #0a7558;
   --shadow: 0 1px 0 rgb(17 22 20 / 4%), 0 8px 24px -16px rgb(17 22 20 / 18%);
   --rule: rgb(17 22 20 / 6%);
-  /* The phone top bar's height (app/(app)/layout.tsx): a 44px nav row, 10px above and below, a 1px rule. */
-  --topbar-h: 65px;
+  /* The phone top bar's height (app/(app)/layout.tsx): a 2.75rem nav row (h-11), 0.625rem above and below (py-2.5)
+     and a 1px rule. In rem so the bar grows with the browser's font size (65px at 16px). */
+  --topbar-h: calc(4rem + 1px);
   color-scheme: light;
 }
 
