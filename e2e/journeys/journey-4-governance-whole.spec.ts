@@ -193,7 +193,17 @@ for (const [device, viewport] of Object.entries(VIEWPORTS)) {
         await expect(entries.filter({ hasText: "Saved a convention (added here)" })).toContainText(
           "Since forgotten, so its text isn’t kept.",
         );
-        await expect(main.getByText(/release train|changelog lives/)).toHaveCount(0);
+        // Neither forgotten memory, whole or in part (an excerpt can be cut), is anywhere in main.
+        await expect(main.getByText(said)).toHaveCount(0);
+        await expect(main.getByText(added)).toHaveCount(0);
+        await expect(main.getByText("release train leaves on Thursdays")).toHaveCount(0);
+        await expect(main.getByText("changelog lives in docs/CHANGELOG.md")).toHaveCount(0);
+        // The forget entry carries nothing of them, not even the run's name that every memory's text held.
+        await expect(entries.first()).not.toContainText(run);
+        // The run's name shows exactly once in main: in the kept candidate's own excerpt, and nowhere else.
+        await expect(main.getByText(run)).toHaveCount(1);
+        const kept = entries.filter({ hasText: /Kept a candidate \w+, so it's recalled now/ });
+        await expect(kept.getByText(run)).toHaveCount(1);
         await expect(main.getByRole("link", { name: `Open the memory: “${suggested}”` })).toBeVisible();
       } finally {
         // Whatever happened, what this test made goes: the memories by their exact text (the kept one, and the two if
