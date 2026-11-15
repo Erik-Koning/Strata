@@ -14,6 +14,8 @@ import { PageHeader } from "./page-header.tsx";
 export const metadata: Metadata = { title: "Overview" };
 
 const LIVE_MS = 5 * 60 * 1000;
+// The same count wording as the memory list and the audit page: "1 prompt", "3 events".
+const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 
 export default async function OverviewPage() {
   const viewer = await requireViewer();
@@ -189,7 +191,7 @@ export default async function OverviewPage() {
                         <SessionId id={s.sessionID} className="shrink-0" />
                         <span className="min-w-0 truncate">
                           {"\u00a0· "}
-                          {s.prompts} prompts · {s.events} events
+                          {plural(s.prompts, "prompt")} · {plural(s.events, "event")}
                         </span>
                       </span>
                     </span>
