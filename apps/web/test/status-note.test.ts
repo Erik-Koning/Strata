@@ -39,6 +39,22 @@ describe("statusNote", () => {
     expect(statusNote("archived", true, "active").link?.href).toBe("/memories?status=archived");
   });
 
+  it("says a saved memory is active and given to new sessions", () => {
+    for (const showing of ["all", "active"] as const) {
+      const n = statusNote("saved", true, showing);
+      expect(say(n)).toBe("Saved 1 memory. It's active and given to new sessions.");
+      expect(n.link).toBeNull();
+    }
+  });
+
+  it("says a saved memory is under Active, and links there, when the list shows candidates or archived", () => {
+    for (const showing of ["candidate", "archived"] as const) {
+      const n = statusNote("saved", true, showing);
+      expect(say(n)).toBe("Saved 1 memory. It's under Active, and given to new sessions.");
+      expect(n.link?.href).toBe("/memories?status=active");
+    }
+  });
+
   it("says nothing changed when the server found nothing to change", () => {
     for (const change of ["archived", "restored", "kept"] as const) {
       const n = statusNote(change, false);

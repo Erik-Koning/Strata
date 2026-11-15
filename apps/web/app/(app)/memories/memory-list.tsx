@@ -14,6 +14,7 @@ import { Ago } from "../../../components/time.tsx";
 import { changeStatus, confirmForget, previewForget } from "./actions.ts";
 import { landingOrder } from "./focus.ts";
 import { keepLabel, quotedTexts } from "./forget-quote.ts";
+import { type Counts, useStatusLine } from "./status-line.tsx";
 import { type StatusChange, statusNote } from "./status-note.ts";
 
 export interface MemoryRow {
@@ -29,10 +30,7 @@ export interface MemoryRow {
   createdAt: string;
 }
 
-type Counts = { memories: number; summaries: number; events: number };
 type Preview = Counts & { confirm: string | null };
-// What the status line says: what a forget removed, or which status change happened (and whether it did).
-type Done = ({ kind: "forgot" } & Counts) | { kind: StatusChange; ok: boolean };
 
 // Where focus goes when an action finishes: the row acted on if it's still listed (its status button), else the first
 // of `next` still listed, else the row now at `index`, else the status line, else the empty state.
@@ -59,7 +57,8 @@ export function MemoryList({
   const [counts, setCounts] = useState<Preview | null>(null);
   // Set when a confirm had lapsed (or was spent) and the dialog counted again: the person checks the new counts.
   const [recounted, setRecounted] = useState(false);
-  const [done, setDone] = useState<Done | null>(null);
+  // The status line, shared with "Add a memory" (status-line.tsx), which says a save in it too.
+  const [done, setDone] = useStatusLine();
   const [pending, start] = useTransition();
   const dialog = useRef<HTMLDialogElement>(null);
   const keep = useRef<HTMLButtonElement>(null);
