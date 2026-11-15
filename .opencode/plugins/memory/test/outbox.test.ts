@@ -26,7 +26,11 @@ afterEach(async () => {
 });
 
 // An outbox as index.ts makes one: the API's failures for /api/memory/events are handed back to it.
-function outboxFor(url: string, home = tempHome()): { outbox: Outbox; ctx: MemoryContext; failures: ApiFailure[] } {
+function outboxFor(
+  url: string,
+  home = tempHome(),
+  log: MemoryContext["log"] = () => undefined,
+): { outbox: Outbox; ctx: MemoryContext; failures: ApiFailure[] } {
   const config: Config = { apiUrl: url, token: TOKEN, home, project: PROJECT };
   const failures: ApiFailure[] = [];
   let outbox: Outbox | null = null;
@@ -41,7 +45,7 @@ function outboxFor(url: string, home = tempHome()): { outbox: Outbox; ctx: Memor
     api,
     store: openStore(home),
     client: {} as MemoryContext["client"],
-    log: () => undefined,
+    log,
   };
   outbox = makeOutbox(ctx);
   return { outbox, ctx, failures };
@@ -182,6 +186,21 @@ describe("flush", () => {
     expect(fake.events.size).toBe(2);
     // And again, without the deadline: it still ends.
     expect(await outbox.flush()).toMatchObject({ sent: 0, left: 1 });
+  });
+
+  it("warns once about an entry it can't read, not on every flush", async () => {
+    fake = await startFakeApi();
+    const warnings: string[] = [];
+    const { outbox, ctx } = outboxFor(fake.url, tempHome(), (level, message) => {
+      if (level === "warn") warnings.push(message);
+    });
+    mkdirSync(join(ctx.store.dir, `${OUTBOX}00000000000000000000000000`.replace(":", "%3a")));
+    for (let i = 0; i < 3; i++) await outbox.flush();
+    expect(warnings).toEqual(["passed over 1 outbox entr(ies) that can't be read"]);
+    // A second one is news: one more warning, about it alone.
+    mkdirSync(join(ctx.store.dir, `${OUTBOX}00000000000000000000000001`.replace(":", "%3a")));
+    for (let i = 0; i < 3; i++) await outbox.flush();
+    expect(warnings).toHaveLength(2);
   });
 
   it("runs one flusher at a time: in this process, and across processes by a lock", async () => {

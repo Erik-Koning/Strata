@@ -110,6 +110,37 @@ describe("the frozen block", () => {
     expect(frozenCalls(fake)).toBe(0);
   });
 
+  it("still freezes the block on the first prompt when capturing that prompt throws", async () => {
+    fake.frozen = memories;
+    const h = await host(newHome());
+    const sessionID = "ses_capture";
+    const messageID = opencodeId("msg");
+    const message = { id: messageID, sessionID, role: "user" as const, time: { created: Date.now() } };
+    // A part capture can't read: reading whether it's synthetic throws.
+    const part = { id: opencodeId("prt"), sessionID, messageID, type: "text" as const, text: "Set up the repo." };
+    const broken = Object.defineProperty({ ...part }, "synthetic", {
+      get() {
+        throw new Error("a part capture can't read");
+      },
+    });
+    await h.hooks["chat.message"]?.(
+      { sessionID, agent: "build", model: { providerID: "stub", modelID: "stub" }, messageID },
+      { message: message as never, parts: [broken] as never },
+    );
+    h.sessions.set(sessionID, [{ info: message, parts: [part] }]);
+
+    const block = renderFrozen(memories);
+    const first = await h.request(sessionID);
+    expect(first.system).toEqual([BASE_SYSTEM, block]);
+    // The next prompt sees history, and keeps the block it has rather than freezing an empty one.
+    const second = await h.prompt(sessionID, "Now the tests.");
+    expect(second.request.system).toEqual(first.system);
+    expect(frozenCalls(fake)).toBe(1);
+    expect(h.logs).toContainEqual(
+      expect.objectContaining({ level: "error", message: "capture failed; the session goes on without memory" }),
+    );
+  });
+
   it("freezes empty when the API is down, and doesn't try again when it comes back", async () => {
     const port = await freePort();
     const h = await host(newHome(), `http://127.0.0.1:${port}`);
@@ -159,15 +190,19 @@ describe("the frozen block", () => {
 });
 
 describe("makeFreeze", () => {
+  // What the history check asked OpenCode's server for.
+  let asked: unknown[] = [];
   const contextFor = (url: string, history: unknown[] | Error = []): MemoryContext => {
     const config = { apiUrl: url, token: TOKEN, home: newHome(), project: "github.com/acme/app" };
+    asked = [];
     return {
       config,
       api: makeApi(config),
       store: openStore(config.home),
       client: {
         session: {
-          messages: async () => {
+          messages: async (options: unknown) => {
+            asked.push(options);
             if (history instanceof Error) throw history;
             return { data: history };
           },
@@ -184,6 +219,15 @@ describe("makeFreeze", () => {
     await Promise.all([freeze.ensure("s1"), freeze.ensure("s1"), freeze.ensure("s1")]);
     expect(frozenCalls(fake)).toBe(1);
     expect(frozenBlock(ctx.store, "s1")).toBe(renderFrozen(memories));
+  });
+
+  it("asks OpenCode for one message to know whether a session has history, not the whole session", async () => {
+    fake.frozen = memories;
+    const ctx = contextFor(fake.url, [{ info: { id: "msg_1" }, parts: [] }]);
+    await makeFreeze(ctx).ensure("s_long");
+    expect(asked).toEqual([{ path: { id: "s_long" }, query: { limit: 1 } }]);
+    expect(frozenBlock(ctx.store, "s_long")).toBe("");
+    expect(frozenCalls(fake)).toBe(0);
   });
 
   it("freezes empty when the session's history can't be read", async () => {
