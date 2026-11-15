@@ -116,6 +116,14 @@ describe("db:teardown", () => {
     expect(await db().collection("memory_audit").countDocuments({ "scope.user": "someone" })).toBe(4);
   });
 
+  it("exits cleanly, removing nothing, for a namespace that owns nothing", async () => {
+    const result = await teardown("e2e-nothing");
+    expect(result.code).toBe(0);
+    expect(result.out).toContain("(e2e-nothing): 0 accounts removed");
+    expect(result.out).not.toContain("Error");
+    expect(await db().collection("user").countDocuments()).toBe(6);
+  });
+
   it("leaves other namespaces, a longer namespace that starts the same, and people's accounts untouched", async () => {
     await teardown("e2e");
     for (const id of [ids.longer, ids.other, ids.seed, ids.person]) {
