@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { KindChip, StatusChip } from "../../components/chips.tsx";
 import { FrozenPreview } from "../../components/frozen.tsx";
+import { SessionId } from "../../components/session.tsx";
 import { Ago } from "../../components/time.tsx";
 import { DEFAULT_ORG } from "../../server/api-auth.ts";
 import { frozen } from "../../server/memory/frozen.ts";
@@ -183,7 +184,7 @@ export default async function OverviewPage() {
                     <span className="min-w-0 flex-1">
                       <span className="block truncate font-medium text-[14px]">{s.project}</span>
                       <span className="block truncate font-mono text-[12px] text-ink-3">
-                        {s.sessionID.slice(0, 8)} · {s.prompts} prompts · {s.events} events
+                        <SessionId id={s.sessionID} /> · {s.prompts} prompts · {s.events} events
                       </span>
                     </span>
                     <Ago at={new Date(s.last).toISOString()} className="text-[12.5px] text-ink-3" />
