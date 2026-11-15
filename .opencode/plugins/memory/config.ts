@@ -37,7 +37,16 @@ export function memoryHome(env: Env, project: string): string {
   const explicit = setting(env.MEMORY_HOME);
   if (explicit) return explicit;
   const data = setting(env.XDG_DATA_HOME) ?? join(homedir(), ".local", "share");
-  return join(data, "strata", "opencode", project.replace(/[^A-Za-z0-9._-]+/g, "_"));
+  return join(data, "strata", "opencode", folderName(project));
+}
+
+// One path segment, always inside <data>/strata/opencode. A name that would be the folder itself or its parent ("",
+// ".", "..") has its dots encoded the way store.ts encodes keys; "%" never survives the sanitising, so no other
+// project can land in the same folder.
+function folderName(project: string): string {
+  const safe = project.replace(/[^A-Za-z0-9._-]+/g, "_");
+  if (safe === "") return "_";
+  return safe === "." || safe === ".." ? safe.replace(/\./g, "%2e") : safe;
 }
 
 // `where` is the folder OpenCode was opened in (the plugin input's worktree, else its directory).

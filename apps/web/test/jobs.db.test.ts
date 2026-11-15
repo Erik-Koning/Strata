@@ -1,12 +1,10 @@
-// The jobs runner end to end, through POST /api/jobs/run, on a database of its own on MONGODB_URI's server, dropped
-// afterwards: who may run it, a run over events nothing has read yet, running twice, and one run at a time.
-import { randomBytes } from "node:crypto";
+// The jobs runner end to end, through POST /api/jobs/run, on the run's database (test/run-database.ts), emptied
+// before and after: who may run it, a run over events nothing has read yet, running twice, and one run at a time.
 import { JobRunResponse } from "@strata/contracts";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { emptyDatabase, runDatabaseUri } from "./run-database.ts";
 
-const name = `am_jobs_${process.env.A6G_NAMESPACE?.replace(/[^a-z0-9]/gi, "_") ?? randomBytes(4).toString("hex")}`;
-const base = process.env.MONGODB_URI ?? "mongodb://localhost:9317/?directConnection=true";
-process.env.MONGODB_URI = base.replace(/\/([^/?]*)(\?|$)/, `/${name}$2`);
+process.env.MONGODB_URI = runDatabaseUri();
 process.env.MEMORY_API_TOKEN = "test-service-token-0123456789abcdef";
 process.env.MEMORY_AI_PROVIDER = "stub";
 
@@ -45,10 +43,11 @@ const stored = (kind: string, payload: Record<string, unknown>) => ({
 });
 
 beforeAll(async () => {
+  await emptyDatabase(db());
   await ensureIndexes({ wait: false });
 });
 afterAll(async () => {
-  await db().dropDatabase();
+  await emptyDatabase(db());
   await closeMongo();
 });
 

@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import type { MemoryHit } from "@strata/contracts";
 import { renderFrozen } from "@strata/contracts";
 import { Lock } from "lucide-react";
+import { ScrollRegion } from "./scroll-region.tsx";
 
 export function FrozenPreview({ memories, project }: { memories: MemoryHit[]; project: string }) {
   const block = renderFrozen(memories);
@@ -29,7 +30,9 @@ export function FrozenPreview({ memories, project }: { memories: MemoryHit[]; pr
         </div>
       </header>
       {block ? (
-        <pre className="ledger max-h-80 overflow-auto px-5 py-3">{block}</pre>
+        <ScrollRegion as="pre" label="The frozen block" className="ledger max-h-80 overflow-auto px-5 py-3">
+          {block}
+        </ScrollRegion>
       ) : (
         <p className="ledger px-5 py-4 text-ink-3">
           Nothing yet. Once this project has active memories, they're given to every new session here, and the bytes

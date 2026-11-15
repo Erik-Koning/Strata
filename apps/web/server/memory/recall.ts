@@ -16,7 +16,7 @@ export async function recall(scope: Scope, query: string, k: number): Promise<Me
   const [vector] = await provider().embed([query]);
   try {
     const near = await memories()
-      .aggregate<Pick<MemoryDoc, "_id" | "kind" | "text"> & { score: number }>([
+      .aggregate<Pick<MemoryDoc, "_id" | "kind" | "text" | "status"> & { score: number }>([
         {
           $vectorSearch: {
             index: VECTOR_INDEX,
@@ -27,10 +27,14 @@ export async function recall(scope: Scope, query: string, k: number): Promise<Me
             filter,
           },
         },
-        { $project: { kind: 1, text: 1, score: { $meta: "vectorSearchScore" } } },
+        // The index's filter trails the collection by about a second; the hit's document is read live, so its own status
+        // drops a memory just superseded, archived or restored away from active (#114).
+        { $project: { kind: 1, text: 1, status: 1, score: { $meta: "vectorSearchScore" } } },
       ])
       .toArray();
-    for (const m of near) if (m.score >= MIN_VECTOR_SCORE) found.set(m._id.toHexString(), hit(m));
+    for (const m of near) {
+      if (m.status === "active" && m.score >= MIN_VECTOR_SCORE) found.set(m._id.toHexString(), hit(m));
+    }
   } catch {
     // No vector index (yet): the text index alone.
   }

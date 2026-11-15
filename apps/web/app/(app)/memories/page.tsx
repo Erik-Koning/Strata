@@ -6,6 +6,7 @@ import { listMemories, overview } from "../../../server/stats.ts";
 import { requireViewer } from "../../../server/viewer.ts";
 import { PageHeader } from "../page-header.tsx";
 import { AddMemory } from "./add-memory.tsx";
+import { emptyCopy } from "./empty.ts";
 import { MemoryList, type MemoryRow } from "./memory-list.tsx";
 
 export const metadata: Metadata = { title: "Memories" };
@@ -27,8 +28,10 @@ export default async function MemoriesPage({ searchParams }: PageProps<"/memorie
   const kind = (one(params.kind) ?? "all") as MemoryKind | "all";
   const project = one(params.project) ?? "";
   const page = Number(one(params.page) ?? 1) || 1;
+  // One memory, from a link on /audit: an id, never any of its words.
+  const id = one(params.id);
   const [{ rows, total, pages, page: current }, stats] = await Promise.all([
-    listMemories(viewer.userId, { q, status, kind, project: project || undefined, page }),
+    listMemories(viewer.userId, { q, status, kind, project: project || undefined, page, id }),
     overview(viewer.userId),
   ]);
   const href = (change: Record<string, string | number>) => {
@@ -56,7 +59,7 @@ export default async function MemoriesPage({ searchParams }: PageProps<"/memorie
     sessionID: m.provenance?.sessionID ?? null,
     createdAt: m.createdAt.toISOString(),
   }));
-  const filtered = Boolean(q || project || kind !== "all" || status !== "all");
+  const empty = emptyCopy({ q, kind, project, status });
 
   return (
     <>
@@ -105,7 +108,7 @@ export default async function MemoriesPage({ searchParams }: PageProps<"/memorie
           </select>
         </label>
         {status !== "all" ? <input type="hidden" name="status" value={status} /> : null}
-        <button type="submit" className="btn min-h-[42px]">
+        <button type="submit" className="btn btn-field">
           Apply
         </button>
       </form>
@@ -115,8 +118,8 @@ export default async function MemoriesPage({ searchParams }: PageProps<"/memorie
           <Link
             key={s.value}
             href={href({ status: s.value, page: 1 })}
-            aria-current={status === s.value ? "page" : undefined}
-            className={`chip min-h-9 px-3 text-[13px] ${status === s.value ? "bg-ink text-bg" : "hover:bg-sunk"}`}
+            aria-current={id === undefined && status === s.value ? "page" : undefined}
+            className={`chip chip-link ${id === undefined && status === s.value ? "bg-ink text-bg" : "hover:bg-sunk"}`}
           >
             {s.label}
           </Link>
@@ -124,25 +127,37 @@ export default async function MemoriesPage({ searchParams }: PageProps<"/memorie
         <span className="ml-auto self-center text-[13px] text-ink-3">{total.toLocaleString()} found</span>
       </nav>
 
-      {memoryRows.length ? (
-        <MemoryList rows={memoryRows} />
-      ) : (
-        <div className="card px-6 py-12 text-center">
-          <p className="font-semibold text-[16px]">
-            {filtered ? "Nothing matches these filters" : "Nothing remembered yet"}
+      {id !== undefined && rows.length ? (
+        <div className="card mb-4 flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-3">
+          <p className="min-w-0 flex-1 text-[14px] text-ink-2">
+            Showing the one memory an audit entry is about, whatever its status.
           </p>
-          <p className="mx-auto mt-1.5 max-w-md text-[14px] text-ink-3">
-            {filtered
-              ? "Try another search, or clear the filters to see everything."
-              : "Memories appear as your sessions tell Claude what to keep (“we always use pnpm here”), or when you add one above."}
-          </p>
-          {filtered ? (
-            <Link href="/memories" className="btn btn-sm mt-4">
-              Clear filters
-            </Link>
-          ) : null}
+          <Link href="/memories" className="btn btn-sm">
+            Show every memory
+          </Link>
         </div>
-      )}
+      ) : null}
+
+      <MemoryList
+        rows={memoryRows}
+        empty={
+          <div className="card px-6 py-12 text-center">
+            <p className="font-semibold text-[16px]">
+              {id !== undefined ? "That memory isn't kept any more" : empty.title}
+            </p>
+            <p className="mx-auto mt-1.5 max-w-md text-[14px] text-ink-3">
+              {id !== undefined
+                ? "It was forgotten after that entry was written, so its text is gone. The audit log still says what happened to it."
+                : empty.body}
+            </p>
+            {id !== undefined || empty.clear ? (
+              <Link href="/memories" className="btn btn-sm mt-4">
+                {id !== undefined ? "Show every memory" : "Clear filters"}
+              </Link>
+            ) : null}
+          </div>
+        }
+      />
 
       {pages > 1 ? (
         <nav aria-label="Pages" className="mt-5 flex items-center justify-between gap-3">

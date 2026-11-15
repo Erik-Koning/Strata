@@ -11,6 +11,7 @@ import { type FakeApi, freePort, startFakeApi, TOKEN } from "./fake-api.ts";
 import { type FakeHost, startHost } from "./host.ts";
 
 const PROJECT = "github.com/acme/app";
+const CONFIRM = `fc_${"a".repeat(32)}`;
 const hits: MemoryHit[] = [
   { _id: "6750a0000000000000000001", kind: "preference", text: "Prefers pnpm over npm." },
   { _id: "6750a0000000000000000002", kind: "convention", text: "Tests sit next to the code." },
@@ -90,7 +91,7 @@ describe("the tool list", () => {
     }
     expect(Object.keys(tools.memory_search?.args ?? {})).toEqual(["query", "k"]);
     expect(Object.keys(tools.memory_save?.args ?? {})).toEqual(["text", "kind"]);
-    expect(Object.keys(tools.memory_forget?.args ?? {})).toEqual(["ids", "query", "dryRun"]);
+    expect(Object.keys(tools.memory_forget?.args ?? {})).toEqual(["ids", "query", "dryRun", "confirm"]);
   });
 
   it("is the same map, unchanged, after calls that work and calls that fail (the prompt cache)", async () => {
@@ -263,47 +264,115 @@ describe("memory_forget", () => {
       body: { scope: { project: PROJECT }, ids, dryRun: true },
     });
     expect(result.output).toBe(
-      `Would forget 2 memories, 2 summaries made from them, and 3 captured events. Ids: ${ids.join(", ")}\nNothing is removed yet: show the user, and run memory_forget again with dryRun false; they'll be asked to confirm.`,
+      `Would forget 2 memories, 2 summaries made from them, and 3 captured events. Ids: ${ids.join(", ")}\nNothing is removed yet: show the user, and run memory_forget again with confirm: ${CONFIRM} (it works once, and lapses after a few minutes); they'll be asked to confirm.`,
     );
     expect(asked).toEqual([]);
   });
 
-  it("then forgets for real by query when confirmed", async () => {
+  it("then forgets for real with the dry run's confirm, once the person says yes", async () => {
     const h = await host();
-    const result = await call(h, "memory_forget", { query: "pnpm", dryRun: false });
-    expect(fake.requests[0]?.body).toEqual({ scope: { project: PROJECT }, query: "pnpm", dryRun: false });
-    expect(result.output).toBe("Forgot 1 memories, 2 summaries made from them, and 3 captured events.");
+    const result = await call(h, "memory_forget", { confirm: CONFIRM });
+    // A confirm this plugin didn't see a dry run for (OpenCode restarted between): the prompt still shows no token.
     expect(asked).toEqual([
-      { permission: "memory_forget", patterns: ["pnpm"], always: [], metadata: { query: "pnpm" } },
+      { permission: "memory_forget", patterns: ["what the earlier dry run listed"], always: [], metadata: {} },
+    ]);
+    expect(JSON.stringify(asked)).not.toContain(CONFIRM);
+    expect(fake.requests[0]?.body).toEqual({ scope: { project: PROJECT }, confirm: CONFIRM, dryRun: false });
+    expect(result.output).toBe("Forgot 1 memories, 2 summaries made from them, and 3 captured events.");
+  });
+
+  it("asks the person with the dry run's query and counts, never the confirm", async () => {
+    const h = await host();
+    await call(h, "memory_forget", { query: "pnpm", dryRun: true });
+    expect(asked).toEqual([]);
+    await call(h, "memory_forget", { confirm: CONFIRM });
+    const ids = hits.map((m) => m._id);
+    expect(asked).toEqual([
+      {
+        permission: "memory_forget",
+        patterns: ['matching "pnpm": 2 memories, 2 summaries made from them, and 3 captured events'],
+        always: [],
+        metadata: { query: "pnpm", ids, memories: 2, summaries: 2, events: 3 },
+      },
+    ]);
+    expect(JSON.stringify(asked)).not.toContain(CONFIRM);
+  });
+
+  it("asks with the dry run's ids when it was by ids and the agent sends only the confirm", async () => {
+    const h = await host();
+    const ids = hits.map((m) => m._id);
+    await call(h, "memory_forget", { ids, dryRun: true });
+    await call(h, "memory_forget", { confirm: CONFIRM });
+    expect(asked).toEqual([
+      {
+        permission: "memory_forget",
+        patterns: ids,
+        always: [],
+        metadata: { ids, memories: 2, summaries: 2, events: 3 },
+      },
     ]);
   });
 
-  it("asks the person before a real forget by ids, and a forget without dryRun counts as real", async () => {
+  it("asks with a query that held a secret only as redacted", async () => {
+    const h = await host();
+    await call(h, "memory_forget", { query: `token glpat-${"x".repeat(20)}`, dryRun: true });
+    await call(h, "memory_forget", { confirm: CONFIRM });
+    expect(JSON.stringify(asked)).not.toContain("glpat-");
+  });
+
+  it("sends the ids with the confirm when the agent gives them, and shows them to the person", async () => {
     const h = await host();
     const ids = hits.map((m) => m._id);
-    await call(h, "memory_forget", { ids });
+    await call(h, "memory_forget", { ids, confirm: CONFIRM });
     expect(asked).toEqual([{ permission: "memory_forget", patterns: ids, always: [], metadata: { ids } }]);
-    expect(fake.requests[0]?.body).toEqual({ scope: { project: PROJECT }, ids, dryRun: false });
+    expect(fake.requests[0]?.body).toEqual({ scope: { project: PROJECT }, confirm: CONFIRM, ids, dryRun: false });
+  });
+
+  it("passes on the API's own words when it refuses a lapsed or mismatched confirm, not that Strata didn't answer", async () => {
+    const h = await host();
+    for (const [code, message] of [
+      [
+        "confirm_expired",
+        "That confirm isn't valid: it lapses 10 minutes after its dry run and works once. Run the dry run again.",
+      ],
+      [
+        "confirm_mismatch",
+        "Those ids aren't the ones the dry run listed, so nothing was forgotten. Run the dry run again for these ids.",
+      ],
+    ] as const) {
+      fake.forgetRefusal = { status: 409, code, message };
+      const result = await call(h, "memory_forget", { confirm: CONFIRM });
+      expect(result).toMatchObject({ title: "Memory not forgotten", output: `Nothing was forgotten: ${message}` });
+      expect(result.output).not.toContain("didn't answer");
+    }
+  });
+
+  it("won't forget without a dry run's confirm: a query, ids or a made-up confirm send nothing and ask nothing", async () => {
+    const h = await host();
+    const first =
+      "Run memory_forget with dryRun true first, show the user what it would remove, then run it with the confirm it gives.";
+    expect((await call(h, "memory_forget", { query: "pnpm", dryRun: false })).output).toBe(first);
+    expect((await call(h, "memory_forget", { ids: hits.map((m) => m._id) })).output).toBe(first);
+    expect((await call(h, "memory_forget", { confirm: "yes" })).output).toBe(first);
+    expect(asked).toEqual([]);
+    expect(memoryCalls(fake)).toEqual([]);
   });
 
   it("forgets nothing when the person says no: no forget call goes out", async () => {
     const h = await host();
     answer = "reject";
-    await expect(call(h, "memory_forget", { ids: hits.map((m) => m._id), dryRun: false })).rejects.toThrow(
-      PermissionRejectedError,
-    );
-    await expect(call(h, "memory_forget", { query: "everything" })).rejects.toThrow(PermissionRejectedError);
-    expect(asked).toHaveLength(2);
+    await expect(call(h, "memory_forget", { confirm: CONFIRM })).rejects.toThrow(PermissionRejectedError);
+    expect(asked).toHaveLength(1);
     expect(memoryCalls(fake)).toEqual([]);
   });
 
   it("asks for ids or a query, not both and not neither, and refuses what isn't an id, without a call", async () => {
     const h = await host();
-    expect((await call(h, "memory_forget", {})).output).toBe("Give the ids to forget, or a query.");
-    expect((await call(h, "memory_forget", { ids: [hits[0]?._id], query: "x" })).output).toBe(
+    expect((await call(h, "memory_forget", { dryRun: true })).output).toBe("Give the ids to forget, or a query.");
+    expect((await call(h, "memory_forget", { ids: [hits[0]?._id], query: "x", dryRun: true })).output).toBe(
       "Give the ids or a query, not both.",
     );
-    expect((await call(h, "memory_forget", { ids: ["not-an-id"] })).output).toBe(
+    expect((await call(h, "memory_forget", { ids: ["not-an-id"], dryRun: true })).output).toBe(
       "These aren't memory ids: not-an-id. Use the ids memory_search returns.",
     );
     expect(memoryCalls(fake)).toEqual([]);
@@ -324,7 +393,7 @@ describe("when Strata doesn't answer", () => {
     ["memory_search", { query: "pnpm" }, "nothing was searched"],
     ["memory_save", { text: "Use tabs." }, "nothing was saved"],
     ["memory_forget", { ids: [hits[0]?._id], dryRun: true }, "nothing was checked"],
-    ["memory_forget", { query: "tabs" }, "nothing was forgotten"],
+    ["memory_forget", { confirm: CONFIRM }, "nothing was forgotten"],
   ];
 
   for (const mode of ["fail", "garbage"] as const) {
@@ -333,8 +402,11 @@ describe("when Strata doesn't answer", () => {
       fake.mode = mode;
       for (const [name, args, what] of cases) {
         const result = await call(h, name, args);
-        expect(result.output).toBe(
-          `Strata didn't answer, so ${what}. The session goes on without it; try again later, or check MEMORY_API_URL.`,
+        // A real forget adds what to do if its confirm had lapsed (the API answers that the same way).
+        expect(result.output).toMatch(
+          new RegExp(
+            `^Strata didn't answer, so ${what}\\. The session goes on without it; try again later, or check MEMORY_API_URL\\.`,
+          ),
         );
       }
     });

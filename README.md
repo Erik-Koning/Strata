@@ -115,8 +115,10 @@ What's left, in the order the team is working through it. Each group is one jour
 
 **Test harness**
 
-- [ ] Playwright suite and page checks (axe, overflow, touch targets) at desktop, laptop and phone, light and dark
+- [x] Playwright suite and page checks (axe, overflow, touch targets) at desktop, laptop and phone, light and dark
+      (`playwright.config.ts`, `e2e/`, `.a6g/harness.json`; "Testing" in `docs/architecture.md`)
 - [ ] End-to-end journeys: sign up, make a key, a session's memory shown, keep a candidate, forget with its cascade
+      (the first spec of each journey is in `e2e/journeys/`; the rest come with the journeys' test tasks)
 
 **OpenCode plugin**
 
@@ -176,15 +178,15 @@ plugin's two questions when you enable it. More in [`clients/claude-code/README.
 Every route takes `Authorization: Bearer <key>` and answers `{ error: { code, message } }` when it fails. The scope
 is `{ project }`; the organisation and the person come from the key.
 
-| Route                       | Body                                                       | Answer                                          |
-| --------------------------- | ---------------------------------------------------------- | ----------------------------------------------- |
-| `POST /api/memory/events`   | `{ batch: [{ id, sessionID, scope, kind, payload, ts }] }` | 202 `{ accepted, duplicates }`, deduped on `id` |
-| `POST /api/memory/recall`   | `{ sessionID, scope, query, k }`                           | `{ memories: [{ _id, kind, text }] }`           |
-| `GET /api/memory/frozen`    | `?sessionID&project`                                       | `{ memories }`, the same for the same data      |
-| `POST /api/memory/compress` | `{ sessionID, scope, messages }`                           | `{ summary }`                                   |
-| `POST /api/memory/forget`   | `{ scope, ids \| query, dryRun? }`                         | what went: memories, summaries, events          |
-| `POST /api/memory/save`     | `{ scope, text, kind }`                                    | 201 `{ memory }`                                |
-| `GET /api/health`           |                                                            | `{ ok, db, search }`                            |
+| Route                       | Body                                                               | Answer                                                         |
+| --------------------------- | ------------------------------------------------------------------ | -------------------------------------------------------------- |
+| `POST /api/memory/events`   | `{ batch: [{ id, sessionID, scope, kind, payload, ts }] }`         | 202 `{ accepted, duplicates }`, deduped on `id`                |
+| `POST /api/memory/recall`   | `{ sessionID, scope, query, k }`                                   | `{ memories: [{ _id, kind, text }] }`                          |
+| `GET /api/memory/frozen`    | `?sessionID&project`                                               | `{ memories }`, the same for the same data                     |
+| `POST /api/memory/compress` | `{ sessionID, scope, messages }`                                   | `{ summary }`                                                  |
+| `POST /api/memory/forget`   | `{ scope, ids \| query, dryRun: true }`, then `{ scope, confirm }` | what would go and a one-use `confirm` (10 min); then what went |
+| `POST /api/memory/save`     | `{ scope, text, kind }`                                            | 201 `{ memory }`                                               |
+| `GET /api/health`           |                                                                    | `{ ok, db, search }`                                           |
 
 ## Develop
 
@@ -195,6 +197,7 @@ is `{ project }`; the organisation and the person come from the key.
 | `pnpm test`            | Unit tests: no database, no network                                  |
 | `pnpm test:db`         | API and database tests on a database of their own on `MONGODB_URI`   |
 | `pnpm test:acceptance` | The plugin's hooks as real processes against a fake API              |
+| `pnpm test:e2e`        | The Playwright suite against a running app (`PLAYWRIGHT_BASE_URL`)   |
 | `pnpm build`           | The plugin's bundles (`clients/claude-code/dist`), then `next build` |
 | `pnpm db:indexes`      | Every index, the vector index included, idempotently                 |
 | `pnpm db:seed`         | Made-up memories for the pages                                       |

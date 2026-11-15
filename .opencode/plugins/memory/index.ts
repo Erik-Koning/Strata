@@ -100,9 +100,14 @@ export function makeServer(env: Env = process.env, timing: { flushMs?: number } 
         } catch (error) {
           logFailure(log, "capture", error);
         }
-        // Then the frozen block, before this prompt's first model request: the system hook only reads what's kept.
-        await freeze.ensure(hookInput.sessionID);
-        await recall.onUserMessage(hookInput, output);
+        // Then, side by side so a first prompt waits one budget (800 ms) and not two: the frozen block, before this
+        // prompt's first model request (the system hook only reads what's kept), and this prompt's recall.
+        // allSettled: the hook returns only once both are done, so neither touches the parts after OpenCode saves them.
+        const settled = await Promise.allSettled([
+          freeze.ensure(hookInput.sessionID),
+          recall.onUserMessage(hookInput, output),
+        ]);
+        for (const result of settled) if (result.status === "rejected") throw result.reason;
       }),
       "experimental.chat.system.transform": guarded(log, "system", (hookInput, output) =>
         freeze.onSystem(hookInput, output),

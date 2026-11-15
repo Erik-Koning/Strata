@@ -27,6 +27,10 @@ export interface FakeApi {
   recalled: MemoryHit[];
   // "up" answers; "fail" answers 500 to everything; "hang" never answers; "garbage" answers 200 with a wrong shape.
   mode: "up" | "fail" | "hang" | "garbage";
+  // When set, a real forget (by confirm) is refused with this, as the API refuses a lapsed or mismatched confirm.
+  forgetRefusal: { status: number; code: string; message: string } | null;
+  // Milliseconds to wait before answering a path (e.g. "/api/memory/recall"): a slow API, one route at a time.
+  delays: Record<string, number>;
   close(): Promise<void>;
 }
 
@@ -48,6 +52,7 @@ async function readBody(req: IncomingMessage): Promise<unknown> {
 
 export async function startFakeApi(port = 0): Promise<FakeApi> {
   const hanging = new Set<ServerResponse>();
+  const waits = new Set<ReturnType<typeof setTimeout>>();
   const api: FakeApi = {
     url: "",
     port: 0,
@@ -57,6 +62,8 @@ export async function startFakeApi(port = 0): Promise<FakeApi> {
     frozen: [],
     recalled: [],
     mode: "up",
+    forgetRefusal: null,
+    delays: {},
     close: async () => undefined,
   };
   const send = (res: ServerResponse, status: number, body: unknown): void => {
@@ -74,6 +81,19 @@ export async function startFakeApi(port = 0): Promise<FakeApi> {
         client: req.headers["x-memory-client"] as string,
         authorization: req.headers.authorization,
       });
+      const delay = api.delays[url.pathname];
+      if (delay) {
+        hanging.add(res);
+        await new Promise<void>((done) => {
+          const timer = setTimeout(() => {
+            waits.delete(timer);
+            done();
+          }, delay);
+          waits.add(timer);
+        });
+        hanging.delete(res);
+        if (res.destroyed) return;
+      }
       if (api.mode === "hang") {
         hanging.add(res);
         return;
@@ -107,13 +127,27 @@ export async function startFakeApi(port = 0): Promise<FakeApi> {
           return send(res, 201, { memory: { _id: "6750a00000000000000000ff", kind: kind ?? "fact", text } });
         }
         case "POST /api/memory/forget": {
-          const { ids, dryRun } = body as { ids?: string[]; dryRun?: boolean };
+          // Two steps, as the API: a dry run gives a confirm; a real forget needs one, and the fake forgets 1 memory.
+          const { ids, dryRun, confirm, query } = body as {
+            ids?: string[];
+            dryRun?: boolean;
+            confirm?: string;
+            query?: string;
+          };
+          if (!dryRun && !confirm)
+            return send(res, 400, { error: { code: "invalid", message: "confirm: run a dry run first" } });
+          if (!dryRun && api.forgetRefusal) {
+            const { status, code, message } = api.forgetRefusal;
+            return send(res, status, { error: { code, message } });
+          }
           return send(res, 200, {
             dryRun: Boolean(dryRun),
-            ids: ids ?? [],
-            memories: ids?.length ?? 1,
+            // A dry run by query matches the first two of the fake's memories.
+            ids: ids ?? (query ? ["6750a0000000000000000001", "6750a0000000000000000002"] : []),
+            memories: ids?.length ?? (query ? 2 : 1),
             summaries: 2,
             events: 3,
+            ...(dryRun ? { confirm: `fc_${"a".repeat(32)}` } : {}),
           });
         }
         default:
@@ -128,6 +162,7 @@ export async function startFakeApi(port = 0): Promise<FakeApi> {
     port: actual,
     close: () =>
       new Promise<void>((done) => {
+        for (const timer of waits) clearTimeout(timer);
         for (const res of hanging) res.destroy();
         server.closeAllConnections();
         server.close(() => done());

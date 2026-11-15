@@ -4,7 +4,7 @@
 #
 #   docker build -t strata-web .
 #   docker run --rm -p 3000:3000 -e MONGODB_URI -e MEMORY_API_TOKEN -e BETTER_AUTH_SECRET strata-web
-#   docker run --rm -e MONGODB_URI strata-web pnpm db:indexes
+#   docker run --rm -e MONGODB_URI strata-web pnpm db:indexes    (the database's settings only: no session secret)
 
 ARG NODE_VERSION=24
 

@@ -61,6 +61,20 @@ describe("config", () => {
     expect(memoryHome({ MEMORY_HOME: "/elsewhere", XDG_DATA_HOME: "/data" }, "p")).toBe("/elsewhere");
   });
 
+  it("keeps a project named '.', '..' or nothing inside its own folder", () => {
+    const env = { XDG_DATA_HOME: "/data" };
+    expect(memoryHome(env, "..")).toBe("/data/strata/opencode/%2e%2e");
+    expect(memoryHome(env, ".")).toBe("/data/strata/opencode/%2e");
+    expect(memoryHome(env, "")).toBe("/data/strata/opencode/_");
+    expect(memoryHome(env, "../..")).toBe("/data/strata/opencode/.._..");
+    expect(memoryHome(env, "...")).toBe("/data/strata/opencode/...");
+    const config = loadConfig(
+      { MEMORY_API_URL: "http://localhost:9316", MEMORY_API_TOKEN: "t", ...env, MEMORY_PROJECT: ".." },
+      where,
+    );
+    expect(config).toMatchObject({ project: "..", home: "/data/strata/opencode/%2e%2e" });
+  });
+
   it("names a project the way the Claude Code client does", () => {
     expect(normalizeRemote("git@github.com:acme/app.git")).toBe("github.com/acme/app");
     expect(normalizeRemote("https://user@GitHub.com/acme/app.git")).toBe("github.com/acme/app");

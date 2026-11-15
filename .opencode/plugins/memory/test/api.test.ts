@@ -40,7 +40,9 @@ describe("api", () => {
       "A summary.",
     );
     expect((await api.save({ scope, text: "Use pnpm." }))?.memory.text).toBe("Use pnpm.");
-    expect((await api.forget({ scope, ids: ["6750a0000000000000000002"], dryRun: true }))?.dryRun).toBe(true);
+    expect(await api.forget({ scope, ids: ["6750a0000000000000000002"], dryRun: true })).toMatchObject({
+      dryRun: true,
+    });
     expect(fake.requests.map((r) => `${r.method} ${r.path}`)).toEqual([
       "POST /api/memory/events",
       "POST /api/memory/recall",
@@ -101,6 +103,22 @@ describe("api", () => {
       ["/api/memory/events", 500, "down for the test"],
       ["/api/memory/recall", 200, "the answer didn't have the expected shape"],
     ]);
+  });
+
+  it("hands forget the API's refusal in its own words (400, 409), and null for any other failure", async () => {
+    const api = apiFor(fake.url);
+    const confirm = `fc_${"b".repeat(32)}`;
+    fake.forgetRefusal = { status: 409, code: "confirm_expired", message: "That confirm isn't valid." };
+    expect(await api.forget({ scope, confirm, dryRun: false })).toEqual({
+      refused: "That confirm isn't valid.",
+      status: 409,
+    });
+    expect(failures).toEqual([{ path: "/api/memory/forget", status: 409, message: "That confirm isn't valid." }]);
+    fake.forgetRefusal = { status: 403, code: "forbidden", message: "Not yours." };
+    expect(await api.forget({ scope, confirm, dryRun: false })).toBeNull();
+    fake.forgetRefusal = null;
+    fake.mode = "fail";
+    expect(await api.forget({ scope, confirm, dryRun: false })).toBeNull();
   });
 
   it("never follows a redirect: the other port gets neither the token nor the body, and the call returns null", async () => {

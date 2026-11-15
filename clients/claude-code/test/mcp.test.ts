@@ -72,6 +72,32 @@ describe("the MCP server", () => {
     expect(dry.result.content[0]?.text).toMatch(/^Would forget 1 memories, 2 summaries/);
   });
 
+  it("forgets only with the confirm its dry run gave, once", async () => {
+    const deps = await connected();
+    type Answer = { result: { isError?: boolean; content: { text: string }[] } };
+    const forgetCalls = () => api!.requests.filter((r) => r.path === "/api/memory/forget");
+
+    const unasked = (await respond(call(8, "memory_forget", { ids: ["6750a0000000000000000009"] }), deps)) as Answer;
+    expect(unasked.result.isError).toBe(true);
+    expect(unasked.result.content[0]?.text).toContain("dryRun true first");
+    expect(forgetCalls()).toHaveLength(0);
+
+    const dry = (await respond(
+      call(9, "memory_forget", { ids: ["6750a0000000000000000009"], dryRun: true }),
+      deps,
+    )) as Answer;
+    const confirm = dry.result.content[0]?.text.match(/confirm: (fc_[a-f0-9]{32})/)?.[1];
+    expect(confirm).toBeTruthy();
+
+    const done = (await respond(call(10, "memory_forget", { confirm }), deps)) as Answer;
+    expect(done.result.content[0]?.text).toBe("Forgot 1 memories, 2 summaries made from them, and 3 captured events.");
+    expect(forgetCalls().at(-1)?.body).toEqual({ scope: { project: "github.com/acme/app" }, confirm, dryRun: false });
+
+    const again = (await respond(call(11, "memory_forget", { confirm }), deps)) as Answer;
+    expect(again.result.isError).toBe(true);
+    expect(again.result.content[0]?.text).toMatch(/^Nothing was forgotten: /);
+  });
+
   it("says how to connect when it has no address or key", async () => {
     const answer = (await respond(call(6, "memory_search", { query: "x" }), {
       api: null,

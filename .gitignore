@@ -9,3 +9,6 @@ test-results/
 playwright-report/
 .DS_Store
 .cache/
+e2e/.auth/
+# Next writes next-env.d.ts on dev/typegen/build with mode-specific paths; generated, never committed (#24).
+next-env.d.ts
