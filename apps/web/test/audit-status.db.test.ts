@@ -19,8 +19,9 @@ const { forgetConfirmed, forgetDryRun } = await import("../server/memory/forget.
 const { createKey } = await import("../server/keys.ts");
 const { db, closeMongo } = await import("../server/db.ts");
 const { ensureIndexes } = await import("../server/indexes.ts");
-const { memories, audits } = await import("../server/collections.ts");
+const { memories, audits, apiKeys } = await import("../server/collections.ts");
 type MemoryDoc = import("../server/collections.ts").MemoryDoc;
+type AuditDoc = import("../server/collections.ts").AuditDoc;
 
 const scope = { org: "default", project: "acme/api", user: "lin" };
 // What the memories page used to pass: the account's display name as the label.
@@ -65,7 +66,7 @@ describe("Keep and Archive on the memories page are audited", () => {
       detail: { from: "candidate", to: "active", kind: "convention", trustWas: "inferred" },
     });
     // And it's in the person's audit trail, the audit page's source.
-    expect((await auditTrail("lin")).map((e) => e.action)).toContain("memory.promote");
+    expect((await auditTrail("lin")).rows.map((e) => e.action)).toContain("memory.promote");
   });
 
   it("archiving a memory writes one memory.archive entry, from active to archived, by the person", async () => {
@@ -179,5 +180,71 @@ describe("a person is 'you' in the audit, never their name", () => {
       detail: {},
     });
     expect((await audits().findOne({ action: "memory.compress" }))?.actor.label).toBe("Laptop");
+  });
+});
+
+describe("the audit page's trail pages, newest first, and filters by what was done", () => {
+  // 120 entries for lin a second apart (the newest last), every tenth a forget and every 25th a key made by lin's key;
+  // three with the same timestamp; and someone else's, which never show.
+  const seed = async () => {
+    // lin's key, so what it did is in lin's trail; the entry its making wrote goes, so only the seeded ones count.
+    await apiKeys().deleteMany({});
+    const keyId = (await createKey("lin", "Laptop")).doc._id.toHexString();
+    await audits().deleteMany({});
+    const base = Date.UTC(2026, 0, 1);
+    const own = Array.from({ length: 120 }, (_, i) => ({
+      actor: i % 25 === 0 ? { kind: "key" as const, id: keyId, label: "Laptop" } : actor,
+      action: (i % 25 === 0 ? "key.create" : i % 10 === 0 ? "memory.forget" : "memory.save") as AuditDoc["action"],
+      targetIds: [`t${i}`],
+      scope: i % 25 === 0 ? null : { org: "default", user: "lin" },
+      detail: {},
+      ts: new Date(base + Math.min(i, 117) * 1000),
+    }));
+    const other = Array.from({ length: 30 }, (_, i) => ({
+      actor: { kind: "user" as const, id: "sam", label: "you" },
+      action: "memory.forget" as const,
+      targetIds: [`sam${i}`],
+      scope: { org: "default", user: "sam" },
+      detail: {},
+      ts: new Date(base + i * 1000 + 500),
+    }));
+    await audits().insertMany([...own, ...other]);
+  };
+
+  it("pages every entry exactly once, newest first, and counts them all", async () => {
+    await seed();
+    const a = await auditTrail("lin", { page: 1, pageSize: 50 });
+    const b = await auditTrail("lin", { page: 2, pageSize: 50 });
+    const c = await auditTrail("lin", { page: 3, pageSize: 50 });
+    expect([a.total, a.pages, a.page, b.page, c.page]).toEqual([120, 3, 1, 2, 3]);
+    expect([a.rows.length, b.rows.length, c.rows.length]).toEqual([50, 50, 20]);
+    const all = [...a.rows, ...b.rows, ...c.rows];
+    expect(new Set(all.map((e) => e.targetIds[0])).size).toBe(120);
+    expect(all.some((e) => e.targetIds[0]?.startsWith("sam"))).toBe(false);
+    for (let i = 1; i < all.length; i++) expect(all[i - 1]!.ts >= all[i]!.ts).toBe(true);
+    // The oldest entry, beyond the first 100, is reachable.
+    expect(c.rows.at(-1)?.targetIds).toEqual(["t0"]);
+  });
+
+  it("clamps a page past the end, or below one, to the last or the first", async () => {
+    await seed();
+    expect((await auditTrail("lin", { page: 99, pageSize: 50 })).page).toBe(3);
+    expect((await auditTrail("lin", { page: 0, pageSize: 50 })).page).toBe(1);
+    expect((await auditTrail("lin", { page: Number.NaN })).page).toBe(1);
+    const empty = await auditTrail("nobody", { page: 4 });
+    expect(empty).toEqual({ rows: [], total: 0, page: 1, pages: 1 });
+  });
+
+  it("filters to forgets or to keys, a key's actions included, and ignores a filter that isn't one", async () => {
+    await seed();
+    const forgets = await auditTrail("lin", { filter: "forgets" });
+    // i % 10 === 0 and not i % 25 === 0: 0, 50 and 100 are keys, so 12 - 3 = 9 forgets.
+    expect(forgets.total).toBe(9);
+    expect(forgets.rows.every((e) => e.action === "memory.forget")).toBe(true);
+    const keys = await auditTrail("lin", { filter: "keys" });
+    expect(keys.total).toBe(5);
+    expect(keys.rows.every((e) => e.action === "key.create")).toBe(true);
+    expect((await auditTrail("lin", { filter: "memories" })).total).toBe(120 - 9 - 5);
+    expect((await auditTrail("lin", { filter: "constructor" as "all" })).total).toBe(120);
   });
 });
