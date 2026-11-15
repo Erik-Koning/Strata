@@ -75,13 +75,13 @@ export default async function ConnectPage() {
               <p className="text-[14px] text-ink-2">
                 This app doesn't say where to get the plugin yet. Ask whoever runs it for the Strata repository, then in
                 Claude Code add it as a plugin marketplace and run{" "}
-                <span className="kbd whitespace-nowrap">/plugin install strata@strata</span>.
+                <span className="kbd break-normal">/plugin install strata@strata</span>.
               </p>
             )}
           </Step>
           <Step n={3} title="Point it at this app">
             <p className="mb-3 text-[14px] text-ink-2">
-              Set these two in <span className="kbd whitespace-nowrap">~/.claude/settings.json</span> under{" "}
+              Set these two in <span className="kbd break-normal">~/.claude/settings.json</span> under{" "}
               <span className="kbd whitespace-nowrap">env</span>, or in your shell. Step 1 gives you the snippet with
               your key filled in.
             </p>
