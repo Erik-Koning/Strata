@@ -38,5 +38,7 @@ export const seedUser = (state: State): SeedUser => ({
   password: `${NAMESPACE}-${state}-harness-pw`,
 });
 
-// Where the auth project saves each state; git ignores the folder.
+// Where the auth project saves each state; git ignores the folder. One fixed path per state, shared by the suite's
+// auth project and the page checks' (a6g pages), on purpose: the suite's cleanup removes them all when it's through
+// (e2e/cleanup.teardown.ts says why a saved state must not outlive the app process that made it).
 export const stateFile = (state: State): string => `e2e/.auth/${state}.json`;

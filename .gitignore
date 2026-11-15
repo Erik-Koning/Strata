@@ -12,3 +12,5 @@ playwright-report/
 e2e/.auth/
 # Next writes next-env.d.ts on dev/typegen/build with mode-specific paths; generated, never committed (#24).
 next-env.d.ts
+# A Playwright storage state saved by hand at the root (codegen --save-storage, say) holds a live session cookie (#295).
+/state.json
