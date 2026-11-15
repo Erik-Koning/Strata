@@ -15,7 +15,8 @@ describe("plural", () => {
   });
 
   it("groups thousands", () => {
-    expect(plural(1234, "entry", "entries")).toBe(`${(1234).toLocaleString()} entries`);
-    expect(plural(1234, "entry", "entries")).not.toBe("1234 entries");
+    // Seven digits: every common locale groups these (es-ES and pl-PL leave four-digit numbers ungrouped).
+    expect(plural(1234567, "entry", "entries")).toBe(`${(1234567).toLocaleString()} entries`);
+    expect(plural(1234567, "entry", "entries")).not.toBe("1234567 entries");
   });
 });

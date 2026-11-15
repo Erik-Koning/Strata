@@ -15,7 +15,6 @@ import { PageHeader } from "./page-header.tsx";
 export const metadata: Metadata = { title: "Overview" };
 
 const LIVE_MS = 5 * 60 * 1000;
-// The same count wording as the memory list and the audit page: "1 prompt", "3 events".
 export default async function OverviewPage() {
   const viewer = await requireViewer();
   const [stats, memories, sessions] = await Promise.all([
