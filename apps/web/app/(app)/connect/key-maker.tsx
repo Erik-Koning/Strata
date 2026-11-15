@@ -1,8 +1,7 @@
 "use client";
 import { KeyRound, ShieldAlert } from "lucide-react";
 import { useActionState } from "react";
-import { CODE_REGION, CopyButton } from "../../../components/copy.tsx";
-import { ScrollRegion } from "../../../components/scroll-region.tsx";
+import { CopyButton } from "../../../components/copy.tsx";
 import { type KeyState, makeKey } from "./actions.ts";
 
 export function KeyMaker({ origin }: { origin: string }) {
@@ -32,12 +31,14 @@ export function KeyMaker({ origin }: { origin: string }) {
             <ShieldAlert size={16} aria-hidden className="shrink-0" /> Copy it now: “{state.name}” is shown only this
             once.
           </p>
-          {/* The row wraps like the caption's below: where the key can't have 18rem beside Copy key (phones), the
-              button drops below it and the key gets the row's whole width. */}
+          {/* The key never scrolls: it asks for its one line (flex-basis auto) and Copy key sits beside it where both
+              fit; where they don't, Copy key drops below, and where even the key alone doesn't fit (phones), it
+              breaks over lines like the snippet below, so the whole key reads at a glance. Plain code, not a scroll
+              region: a line that never overflows needs no tab stop (rubric 1). */}
           <div className="mt-3 flex flex-wrap items-center gap-2 rounded-[10px] border border-line bg-surface p-1 pr-1.5">
-            <ScrollRegion as="code" label="Your new key" className={`${CODE_REGION} basis-[18rem] whitespace-nowrap`}>
+            <code className="flex min-h-11 min-w-0 flex-auto items-center self-stretch whitespace-normal break-all rounded-[7px] px-2 py-1 font-mono text-[13px]">
               {state.key}
-            </ScrollRegion>
+            </code>
             <div className="ml-auto shrink-0">
               <CopyButton text={state.key} label="Copy key" />
             </div>
