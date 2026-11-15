@@ -1,6 +1,6 @@
 "use client";
 import { KeyRound, ShieldAlert } from "lucide-react";
-import { useActionState } from "react";
+import { useActionState, useEffect, useRef } from "react";
 import { CopyButton } from "../../../components/copy.tsx";
 import { type KeyState, makeKey } from "./actions.ts";
 
@@ -9,10 +9,20 @@ export function KeyMaker({ origin }: { origin: string }) {
   const settings = state.key
     ? JSON.stringify({ env: { MEMORY_API_URL: origin, MEMORY_API_TOKEN: state.key } }, null, 2)
     : null;
+  const form = useRef<HTMLFormElement>(null);
+  const reveal = useRef<HTMLParagraphElement>(null);
+  // A key is shown only once, so its arrival must not pass unnoticed: focus moves to the reveal's first line, which a
+  // screen reader then reads, and leaves the name field, so a second Enter can't quietly make another key. The field is
+  // cleared too (React resets it after the action; this makes sure). Runs again for every new key (rubric 1, 3).
+  useEffect(() => {
+    if (!state.key) return;
+    form.current?.reset();
+    reveal.current?.focus();
+  }, [state.key]);
   return (
     // minmax(0,1fr), not the implicit auto column: the settings <pre> must scroll inside the step, not widen the page.
     <div className="grid grid-cols-[minmax(0,1fr)] gap-4">
-      <form action={action} className="flex flex-wrap items-end gap-3">
+      <form ref={form} action={action} className="flex flex-wrap items-end gap-3">
         {/* Grows from 220px and wraps the button below it when the row is narrower, but never wider than the column:
             min-w-0, not a 220px floor, so at 320 the field fits the card. */}
         <div className="min-w-0 flex-[1_1_220px]">
@@ -27,7 +37,11 @@ export function KeyMaker({ origin }: { origin: string }) {
       </form>
       {state.key && settings ? (
         <div className="rounded-[12px] border border-accent/35 bg-accent-soft p-4">
-          <p className="flex items-center gap-2 font-medium text-[14px] text-accent-text">
+          <p
+            ref={reveal}
+            tabIndex={-1}
+            className="flex items-center gap-2 rounded-[6px] font-medium text-[14px] text-accent-text"
+          >
             <ShieldAlert size={16} aria-hidden className="shrink-0" /> Copy it now: “{state.name}” is shown only this
             once.
           </p>
