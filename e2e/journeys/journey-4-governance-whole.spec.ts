@@ -17,6 +17,10 @@ import { expect, test } from "../fixtures/test.ts";
 // neither. Nothing here is skipped, filtered or retried: the suite's checks are the same, only the recording differs.
 test.use({ trace: "off", screenshot: "off" });
 
+// The provenance chip shows a long session id as its start and its end (components/session.tsx shortSession: the first 4
+// characters, an ellipsis, the last 6); the whole id follows it hidden, so the match stays a substring, never exact.
+const shortSession = (id: string) => (id.length <= 13 ? id : `${id.slice(0, 4)}…${id.slice(-6)}`);
+
 const VIEWPORTS = {
   desktop: { width: 1440, height: 900 },
   phone: { width: 390, height: 844 },
@@ -120,13 +124,13 @@ for (const [device, viewport] of Object.entries(VIEWPORTS)) {
         await expect(spoken.getByText("Active", { exact: true })).toBeVisible();
         await expect(spoken.getByText("decision", { exact: true })).toBeVisible();
         await expect(spoken.getByText(PROJECT, { exact: true })).toBeVisible();
-        await expect(spoken.getByText(`prompt · ${run.slice(0, 8)}`)).toBeVisible();
+        await expect(spoken.getByText(`prompt · ${shortSession(run)}`)).toBeVisible();
 
         // The assistant's suggestion is a candidate, and looks it: waiting for a yes.
         const candidate = memoryRow(page, suggested);
         await expect(candidate).toBeVisible();
         await expect(candidate.getByText("Candidate", { exact: true })).toBeVisible();
-        await expect(candidate.getByText(`assistant · ${run.slice(0, 8)}`)).toBeVisible();
+        await expect(candidate.getByText(`assistant · ${shortSession(run)}`)).toBeVisible();
 
         // Keep it: it becomes active, offers no Keep any more, and the audit log says it was kept.
         await candidate.getByRole("button", { name: "Keep" }).click();
