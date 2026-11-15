@@ -6,6 +6,7 @@ import type { MemoryStatus } from "@strata/contracts";
 import { Archive, CheckCircle2, LoaderCircle, RotateCcw, Trash2, X } from "lucide-react";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState, useTransition } from "react";
 import { KindChip, projectLabel, StatusChip } from "../../../components/chips.tsx";
+import { plural } from "../../../components/plural.ts";
 import { ScrollRegion } from "../../../components/scroll-region.tsx";
 import { SessionId } from "../../../components/session.tsx";
 import { Ago } from "../../../components/time.tsx";
@@ -28,8 +29,6 @@ export interface MemoryRow {
 
 type Counts = { memories: number; summaries: number; events: number };
 type Preview = Counts & { confirm: string | null };
-
-const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 
 // Where focus goes when an action finishes: the row acted on if it's still listed (its status button), else the first
 // of `next` still listed, else the row now at `index`, else the "Forgot…" line, else the empty state.

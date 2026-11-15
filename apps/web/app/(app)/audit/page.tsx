@@ -2,6 +2,7 @@ import { Archive, KeyRound, Layers, ScrollText, Sparkles, Trash2, Wand2 } from "
 import type { Metadata } from "next";
 import Link from "next/link";
 import { projectLabel } from "../../../components/chips.tsx";
+import { plural } from "../../../components/plural.ts";
 import { Ago } from "../../../components/time.tsx";
 import type { AuditDoc } from "../../../server/collections.ts";
 import {
@@ -16,8 +17,6 @@ import { PageHeader } from "../page-header.tsx";
 
 export const metadata: Metadata = { title: "Audit log" };
 
-const n = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
-
 function describe(entry: AuditDoc): { icon: typeof Trash2; text: string; tone: string } {
   const d = entry.detail as Record<string, unknown>;
   switch (entry.action) {
@@ -25,7 +24,7 @@ function describe(entry: AuditDoc): { icon: typeof Trash2; text: string; tone: s
       return {
         icon: Trash2,
         tone: "text-danger",
-        text: `Forgot ${n(entry.targetIds.length, "memory", "memories")}, with ${n(Number(d.summaries ?? 0), "summary", "summaries")} and ${n(Number(d.events ?? 0), "event")}`,
+        text: `Forgot ${plural(entry.targetIds.length, "memory", "memories")}, with ${plural(Number(d.summaries ?? 0), "summary", "summaries")} and ${plural(Number(d.events ?? 0), "event")}`,
       };
     case "memory.save":
       return {
@@ -62,7 +61,7 @@ function describe(entry: AuditDoc): { icon: typeof Trash2; text: string; tone: s
       return {
         icon: Wand2,
         tone: "text-ink-2",
-        text: `Summarized a session (${n(Number(d.events ?? 0), "message")})`,
+        text: `Summarized a session (${plural(Number(d.events ?? 0), "message")})`,
       };
     case "memory.archive":
       return {
@@ -115,7 +114,7 @@ function Subjects({ entry, subjects }: { entry: AuditDoc; subjects: Record<strin
                 ) : null}
               </li>
             ))}
-            {gone.length && more > 0 ? <li>and {n(more, "more memory", "more memories")}</li> : null}
+            {gone.length && more > 0 ? <li>and {plural(more, "more memory", "more memories")}</li> : null}
           </ul>
         ) : null}
         <p className={gone.length ? "mt-0.5" : undefined}>The forgotten text isn&rsquo;t kept.</p>
@@ -206,7 +205,7 @@ export default async function AuditPage({ searchParams }: PageProps<"/audit">) {
         ))}
         <span className="ml-auto self-center text-[13px] text-ink-3">
           {shown}
-          {n(total, "entry", "entries")}, newest first
+          {plural(total, "entry", "entries")}, newest first
         </span>
       </nav>
       {entries.length ? (
