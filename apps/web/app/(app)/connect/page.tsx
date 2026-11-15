@@ -17,16 +17,21 @@ const LIVE_MS = 5 * 60 * 1000;
 // A git URL can be a marketplace, but --plugin-dir needs a folder on the person's machine.
 const isPath = (source: string) => /^(\/|~|\.|[A-Za-z]:\\)/.test(source);
 
+// Below 360px the step's content leaves the number column and takes the card's whole width (the rail goes with it),
+// so code lines aren't squeezed beside it; the number and title stay side by side above.
 function Step({ n, title, children }: { n: number; title: string; children: React.ReactNode }) {
   return (
-    <li className="group relative grid grid-cols-[36px_minmax(0,1fr)] gap-4 pb-9 last:pb-0">
+    <li className="group relative grid grid-cols-[36px_minmax(0,1fr)] gap-x-4 gap-y-1 pb-9 last:pb-0">
       <span className="z-[1] grid size-9 place-items-center rounded-full border border-line-strong bg-surface font-mono font-medium text-[13px]">
         {n}
       </span>
-      <span aria-hidden className="absolute top-9 bottom-0 left-[17.5px] w-px bg-line-strong group-last:hidden" />
-      <div className="min-w-0 pt-1">
-        <h2 className="font-semibold text-[16px]">{title}</h2>
-        <div className="mt-3">{children}</div>
+      <span
+        aria-hidden
+        className="absolute top-9 bottom-0 left-[17.5px] w-px bg-line-strong group-last:hidden max-[359px]:hidden"
+      />
+      <h2 className="min-w-0 self-center font-semibold text-[16px]">{title}</h2>
+      <div className="col-start-2 min-w-0 max-[359px]:col-span-2 max-[359px]:col-start-1 max-[359px]:mt-2">
+        {children}
       </div>
     </li>
   );

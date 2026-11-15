@@ -1,24 +1,43 @@
 "use client";
 import { ArrowRight, LoaderCircle } from "lucide-react";
 import Link from "next/link";
-import { useActionState } from "react";
+import { useActionState, useEffect, useRef } from "react";
 import { type AuthState, signIn, signUp } from "./actions.ts";
+import type { AuthField } from "./missing.ts";
 
 export function AuthForm({ mode, next }: { mode: "sign-in" | "sign-up"; next?: string }) {
   const [state, action, pending] = useActionState<AuthState, FormData>(mode === "sign-in" ? signIn : signUp, {
     error: null,
+    field: null,
     email: "",
     name: "",
   });
+  // An error about one field moves focus there (the alert is still announced), so the person types into the field
+  // the message names, not the one they were last in.
+  const form = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    if (state.field) form.current?.querySelector<HTMLInputElement>(`#${state.field}`)?.focus();
+  }, [state]);
+  // The field the error names is marked invalid and described by the error.
+  const invalid = (field: AuthField) => Boolean(state.error) && state.field === field;
   return (
-    <form action={action} className="flex flex-col gap-4" noValidate>
+    <form ref={form} action={action} className="flex flex-col gap-4" noValidate>
       {next ? <input type="hidden" name="next" value={next} /> : null}
       {mode === "sign-up" ? (
         <div>
           <label className="label" htmlFor="name">
             Your name
           </label>
-          <input className="input" id="name" name="name" autoComplete="name" defaultValue={state.name} required />
+          <input
+            className="input"
+            id="name"
+            name="name"
+            autoComplete="name"
+            defaultValue={state.name}
+            required
+            aria-invalid={invalid("name") || undefined}
+            aria-describedby={invalid("name") ? "auth-error" : undefined}
+          />
         </div>
       ) : null}
       <div>
@@ -33,6 +52,8 @@ export function AuthForm({ mode, next }: { mode: "sign-in" | "sign-up"; next?: s
           autoComplete="email"
           defaultValue={state.email}
           required
+          aria-invalid={invalid("email") || undefined}
+          aria-describedby={invalid("email") ? "auth-error" : undefined}
         />
       </div>
       <div>
@@ -46,7 +67,12 @@ export function AuthForm({ mode, next }: { mode: "sign-in" | "sign-up"; next?: s
           type="password"
           autoComplete={mode === "sign-in" ? "current-password" : "new-password"}
           minLength={mode === "sign-up" ? 10 : undefined}
-          aria-describedby={mode === "sign-up" ? "password-hint" : undefined}
+          aria-describedby={
+            [mode === "sign-up" ? "password-hint" : "", invalid("password") ? "auth-error" : ""]
+              .filter(Boolean)
+              .join(" ") || undefined
+          }
+          aria-invalid={invalid("password") || undefined}
           required
         />
         {mode === "sign-up" ? (
@@ -56,7 +82,7 @@ export function AuthForm({ mode, next }: { mode: "sign-in" | "sign-up"; next?: s
         ) : null}
       </div>
       {state.error ? (
-        <p role="alert" className="rounded-[10px] bg-danger-soft px-3 py-2.5 text-[14px] text-danger">
+        <p id="auth-error" role="alert" className="rounded-[10px] bg-danger-soft px-3 py-2.5 text-[14px] text-danger">
           {state.error}
         </p>
       ) : null}

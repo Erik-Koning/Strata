@@ -8,6 +8,7 @@ import { PageHeader } from "../page-header.tsx";
 import { AddMemory } from "./add-memory.tsx";
 import { emptyCopy } from "./empty.ts";
 import { MemoryList, type MemoryRow } from "./memory-list.tsx";
+import { StatusLineProvider } from "./status-line.tsx";
 
 export const metadata: Metadata = { title: "Memories" };
 
@@ -68,96 +69,99 @@ export default async function MemoriesPage({ searchParams }: PageProps<"/memorie
         title="What's remembered"
         lede="Active memories are given to new sessions. Candidates came from somewhere other than your own words, and wait for you to keep them."
       />
-      <AddMemory projects={stats.projects} />
+      <StatusLineProvider>
+        <AddMemory projects={stats.projects} />
 
-      <form
-        action="/memories"
-        className="mb-4 grid gap-3 sm:grid-cols-[minmax(0,1fr)_180px_200px_auto]"
-        aria-label="Search and filter memories"
-      >
-        <label className="relative">
-          <span className="sr-only">Search memories</span>
-          <Search
-            size={16}
-            aria-hidden
-            className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-ink-3"
-          />
-          <input name="q" defaultValue={q} className="input pl-9" placeholder="Search what's remembered" />
-        </label>
-        <label>
-          <span className="sr-only">Kind</span>
-          <select name="kind" defaultValue={kind} className="input">
-            <option value="all">Every kind</option>
-            {MEMORY_KINDS.map((k) => (
-              <option key={k} value={k}>
-                {k[0]?.toUpperCase()}
-                {k.slice(1)}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          <span className="sr-only">Project</span>
-          <select name="project" defaultValue={project} className="input">
-            <option value="">Every project</option>
-            {stats.projects.map((p) => (
-              <option key={p} value={p}>
-                {p}
-              </option>
-            ))}
-          </select>
-        </label>
-        {status !== "all" ? <input type="hidden" name="status" value={status} /> : null}
-        <button type="submit" className="btn btn-field">
-          Apply
-        </button>
-      </form>
+        <form
+          action="/memories"
+          className="mb-4 grid gap-3 sm:grid-cols-[minmax(0,1fr)_180px_200px_auto]"
+          aria-label="Search and filter memories"
+        >
+          <label className="relative">
+            <span className="sr-only">Search memories</span>
+            <Search
+              size={16}
+              aria-hidden
+              className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-ink-3"
+            />
+            <input name="q" defaultValue={q} className="input pl-9" placeholder="Search what's remembered" />
+          </label>
+          <label>
+            <span className="sr-only">Kind</span>
+            <select name="kind" defaultValue={kind} className="input">
+              <option value="all">Every kind</option>
+              {MEMORY_KINDS.map((k) => (
+                <option key={k} value={k}>
+                  {k[0]?.toUpperCase()}
+                  {k.slice(1)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            <span className="sr-only">Project</span>
+            <select name="project" defaultValue={project} className="input">
+              <option value="">Every project</option>
+              {stats.projects.map((p) => (
+                <option key={p} value={p}>
+                  {p}
+                </option>
+              ))}
+            </select>
+          </label>
+          {status !== "all" ? <input type="hidden" name="status" value={status} /> : null}
+          <button type="submit" className="btn btn-field">
+            Apply
+          </button>
+        </form>
 
-      <nav aria-label="Status" className="mb-5 flex flex-wrap gap-1.5">
-        {STATUSES.map((s) => (
-          <Link
-            key={s.value}
-            href={href({ status: s.value, page: 1 })}
-            aria-current={id === undefined && status === s.value ? "page" : undefined}
-            className={`chip chip-link ${id === undefined && status === s.value ? "bg-ink text-bg" : "hover:bg-sunk"}`}
-          >
-            {s.label}
-          </Link>
-        ))}
-        <span className="ml-auto self-center text-[13px] text-ink-3">{total.toLocaleString()} found</span>
-      </nav>
+        <nav aria-label="Status" className="mb-5 flex flex-wrap gap-1.5">
+          {STATUSES.map((s) => (
+            <Link
+              key={s.value}
+              href={href({ status: s.value, page: 1 })}
+              aria-current={id === undefined && status === s.value ? "page" : undefined}
+              className={`chip chip-link ${id === undefined && status === s.value ? "bg-ink text-bg" : "hover:bg-sunk"}`}
+            >
+              {s.label}
+            </Link>
+          ))}
+          <span className="ml-auto self-center text-[13px] text-ink-3">{total.toLocaleString()} found</span>
+        </nav>
 
-      {id !== undefined && rows.length ? (
-        <div className="card mb-4 flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-3">
-          <p className="min-w-0 flex-1 text-[14px] text-ink-2">
-            Showing the one memory an audit entry is about, whatever its status.
-          </p>
-          <Link href="/memories" className="btn btn-sm">
-            Show every memory
-          </Link>
-        </div>
-      ) : null}
-
-      <MemoryList
-        rows={memoryRows}
-        empty={
-          <div className="card px-6 py-12 text-center">
-            <p className="font-semibold text-[16px]">
-              {id !== undefined ? "That memory isn't kept any more" : empty.title}
+        {id !== undefined && rows.length ? (
+          <div className="card mb-4 flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-3">
+            <p className="min-w-0 flex-1 text-[14px] text-ink-2">
+              Showing the one memory an audit entry is about, whatever its status.
             </p>
-            <p className="mx-auto mt-1.5 max-w-md text-[14px] text-ink-3">
-              {id !== undefined
-                ? "It was forgotten after that entry was written, so its text is gone. The audit log still says what happened to it."
-                : empty.body}
-            </p>
-            {id !== undefined || empty.clear ? (
-              <Link href="/memories" className="btn btn-sm mt-4">
-                {id !== undefined ? "Show every memory" : "Clear filters"}
-              </Link>
-            ) : null}
+            <Link href="/memories" className="btn btn-sm">
+              Show every memory
+            </Link>
           </div>
-        }
-      />
+        ) : null}
+
+        <MemoryList
+          rows={memoryRows}
+          showing={id === undefined ? status : "all"}
+          empty={
+            <div className="card px-6 py-12 text-center">
+              <p className="font-semibold text-[16px]">
+                {id !== undefined ? "That memory isn't kept any more" : empty.title}
+              </p>
+              <p className="mx-auto mt-1.5 max-w-md text-[14px] text-ink-3">
+                {id !== undefined
+                  ? "It was forgotten after that entry was written, so its text is gone. The audit log still says what happened to it."
+                  : empty.body}
+              </p>
+              {id !== undefined || empty.clear ? (
+                <Link href="/memories" className="btn btn-sm mt-4">
+                  {id !== undefined ? "Show every memory" : "Clear filters"}
+                </Link>
+              ) : null}
+            </div>
+          }
+        />
+      </StatusLineProvider>
 
       {pages > 1 ? (
         <nav aria-label="Pages" className="mt-5 flex items-center justify-between gap-3">

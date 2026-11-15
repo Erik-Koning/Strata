@@ -10,6 +10,7 @@ import { saveMemory } from "../../../server/memory/save.ts";
 import { ALL_PROJECTS } from "../../../server/memory/scope.ts";
 import { setStatus } from "../../../server/stats.ts";
 import { requireViewer } from "../../../server/viewer.ts";
+import { type AddState, refuseDraft } from "./add-draft.ts";
 
 const validIds = (ids: string[]): string[] => ids.filter((id) => /^[a-f0-9]{24}$/.test(id)).slice(0, 500);
 
@@ -57,19 +58,13 @@ export async function changeStatus(id: string, status: "active" | "archived") {
   return ok;
 }
 
-export interface AddState {
-  error: string | null;
-  saved: number;
-}
-
 export async function addMemory(prev: AddState, form: FormData): Promise<AddState> {
   const viewer = await requireViewer();
+  const refused = refuseDraft(prev, form);
+  if (refused) return refused;
   const text = String(form.get("text") ?? "").trim();
   const kindRaw = String(form.get("kind") ?? "fact");
   const project = String(form.get("project") ?? "").trim() || ALL_PROJECTS;
-  if (text.length < 3)
-    return { error: "Write the memory first: a sentence your agents should keep.", saved: prev.saved };
-  if (text.length > 4000) return { error: "Keep it under 4,000 characters.", saved: prev.saved };
   const kind: MemoryKind = (MEMORY_KINDS as readonly string[]).includes(kindRaw) ? (kindRaw as MemoryKind) : "fact";
   await indexesReady();
   await saveMemory({
@@ -82,5 +77,5 @@ export async function addMemory(prev: AddState, form: FormData): Promise<AddStat
   });
   revalidatePath("/memories");
   revalidatePath("/");
-  return { error: null, saved: prev.saved + 1 };
+  return { error: null, saved: prev.saved + 1, refused: prev.refused };
 }
