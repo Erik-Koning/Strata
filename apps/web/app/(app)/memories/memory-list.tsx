@@ -124,6 +124,13 @@ export function MemoryList({ rows, empty }: { rows: MemoryRow[]; empty: ReactNod
     start(async () => void (await changeStatus(id, to)));
   };
 
+  // Dismiss takes the "Forgot…" line, and the button with it, out of the page: focus goes on to the list's first
+  // control (select all), or to the empty state when nothing is listed, not to the page's body.
+  const dismiss = () => {
+    (list.current?.parentElement?.querySelector<HTMLElement>("input, button") ?? emptied.current)?.focus();
+    setDone(null);
+  };
+
   const all = rows.length > 0 && rows.every((r) => selected.has(r.id));
 
   return (
@@ -140,7 +147,7 @@ export function MemoryList({ rows, empty }: { rows: MemoryRow[]; empty: ReactNod
             Forgot {plural(done.memories, "memory", "memories")}, {plural(done.summaries, "summary", "summaries")} and{" "}
             {plural(done.events, "captured event")}. It's in the audit log.
           </span>
-          <button type="button" className="btn btn-quiet btn-sm" onClick={() => setDone(null)} aria-label="Dismiss">
+          <button type="button" className="btn btn-quiet btn-sm" onClick={dismiss} aria-label="Dismiss">
             <X size={15} aria-hidden />
           </button>
         </div>
