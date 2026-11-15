@@ -36,7 +36,13 @@ export interface ForgetInput {
   by?: "ids" | "query";
 }
 
-type Target = Pick<MemoryDoc, "_id" | "scope" | "text" | "textKey" | "provenance" | "alsoSeenIn">;
+type Target = Pick<
+  MemoryDoc,
+  "_id" | "scope" | "kind" | "text" | "textKey" | "provenance" | "alsoSeenIn" | "createdAt"
+>;
+
+// How many forgotten memories the audit describes, one by one: enough for /audit to name what went.
+export const FORGOTTEN_DESCRIBED = 20;
 
 export async function forget(input: ForgetInput): Promise<ForgetResponse> {
   const own = { "scope.org": input.owner.org, "scope.user": input.owner.user };
@@ -48,7 +54,9 @@ export async function forget(input: ForgetInput): Promise<ForgetResponse> {
         $text: { $search: input.query ?? "" },
       };
   const targets: Target[] = await memories()
-    .find(filter, { projection: { _id: 1, scope: 1, text: 1, textKey: 1, provenance: 1, alsoSeenIn: 1 } })
+    .find(filter, {
+      projection: { _id: 1, scope: 1, kind: 1, text: 1, textKey: 1, provenance: 1, alsoSeenIn: 1, createdAt: 1 },
+    })
     .limit(500)
     .toArray();
   const ids = targets.map((m) => m._id.toHexString());
@@ -93,6 +101,12 @@ export async function forget(input: ForgetInput): Promise<ForgetResponse> {
       events: result.events,
       eventsDeleted: e.deletedCount,
       eventsRedacted: redacted,
+      // What's safe to say about what went, so /audit can name it: never its words, which are gone.
+      forgotten: targets.slice(0, FORGOTTEN_DESCRIBED).map((t) => ({
+        kind: t.kind,
+        project: t.scope.project ?? null,
+        createdAt: t.createdAt.toISOString(),
+      })),
     },
   });
   return result;

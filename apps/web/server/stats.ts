@@ -7,6 +7,8 @@ import { type AuditDoc, apiKeys, audits, events, type MemoryDoc, memories } from
 import { compareAgain } from "./memory/store.ts";
 
 const DAY = 24 * 60 * 60 * 1000;
+// A memory's id as the pages carry it: 24 hex characters (ObjectId.isValid also takes any 12-character string).
+const HEX_ID = /^[0-9a-f]{24}$/i;
 
 export interface Overview {
   active: number;
@@ -87,6 +89,8 @@ export interface MemoryQuery {
   kind?: MemoryKind | "all";
   project?: string;
   page?: number;
+  // One memory, whatever its status: where an /audit entry links.
+  id?: string;
 }
 
 export const PAGE_SIZE = 20;
@@ -96,7 +100,11 @@ export async function listMemories(
   query: MemoryQuery,
 ): Promise<{ rows: MemoryDoc[]; total: number; page: number; pages: number }> {
   const filter: Record<string, unknown> = { "scope.org": DEFAULT_ORG, "scope.user": userId };
-  if (query.status && query.status !== "all" && MEMORY_STATUSES.includes(query.status)) filter.status = query.status;
+  // One memory by id, in any status (the audit links to archived and superseded ones too); a malformed id matches
+  // nothing.
+  if (query.id !== undefined) filter._id = HEX_ID.test(query.id) ? new ObjectId(query.id) : null;
+  else if (query.status && query.status !== "all" && MEMORY_STATUSES.includes(query.status))
+    filter.status = query.status;
   else filter.status = { $in: ["active", "candidate"] };
   if (query.kind && query.kind !== "all" && MEMORY_KINDS.includes(query.kind)) filter.kind = query.kind;
   if (query.project) filter["scope.project"] = query.project;
@@ -142,12 +150,41 @@ export type AuditFilter = keyof typeof AUDIT_FILTERS;
 
 export const AUDIT_PAGE_SIZE = 50;
 
+// The actions whose targets are memories, and so can be named on /audit while the memory is still kept. A forget's
+// targets are gone (its entry says what's safe instead); compress and summarize name summaries, not memories.
+const MEMORY_TARGETS: AuditDoc["action"][] = ["memory.save", "memory.promote", "memory.archive", "memory.supersede"];
+
+// How much of a memory's text an audit entry shows: enough to tell two entries apart.
+export const EXCERPT_CHARS = 140;
+
+export function excerpt(text: string, max = EXCERPT_CHARS): string {
+  const flat = text.replace(/\s+/g, " ").trim();
+  if (flat.length <= max) return flat;
+  const cut = flat.slice(0, max);
+  const space = cut.lastIndexOf(" ");
+  return `${(space > max * 0.6 ? cut.slice(0, space) : cut).replace(/[\s,.;:–—-]+$/, "")}…`;
+}
+
+// A memory an audit entry is about, as it is now: what /audit names it by and links to.
+export interface AuditSubject {
+  excerpt: string;
+  kind: MemoryKind;
+  status: MemoryStatus;
+}
+
 // One page of a person's audit trail, newest first: what they did, what their keys did, and what was done to their
 // memory (scope.user). `pages` counts at least one page, and a page past the end shows the last one.
 export async function auditTrail(
   userId: string,
   query: { page?: number; filter?: AuditFilter; pageSize?: number } = {},
-): Promise<{ rows: AuditDoc[]; total: number; page: number; pages: number }> {
+): Promise<{
+  rows: AuditDoc[];
+  total: number;
+  page: number;
+  pages: number;
+  // The memories this page's entries are about, by id, while each is still the person's; a forgotten one is missing.
+  subjects: Record<string, AuditSubject>;
+}> {
   const keyIds = (
     await apiKeys()
       .find({ userId }, { projection: { _id: 1 } })
@@ -169,7 +206,29 @@ export async function auditTrail(
     .skip((page - 1) * size)
     .limit(size)
     .toArray();
-  return { rows, total, page, pages };
+  return { rows, total, page, pages, subjects: await auditSubjects(userId, rows) };
+}
+
+async function auditSubjects(userId: string, rows: AuditDoc[]): Promise<Record<string, AuditSubject>> {
+  const ids = [
+    ...new Set(
+      rows
+        .filter((e) => MEMORY_TARGETS.includes(e.action))
+        .flatMap((e) => e.targetIds)
+        .filter((id) => HEX_ID.test(id)),
+    ),
+  ];
+  if (!ids.length) return {};
+  const found = await memories()
+    .find(
+      // Only the person's own: an entry that names someone else's memory never shows its words.
+      { _id: { $in: ids.map((id) => new ObjectId(id)) }, "scope.org": DEFAULT_ORG, "scope.user": userId },
+      { projection: { _id: 1, text: 1, kind: 1, status: 1 } },
+    )
+    .toArray();
+  return Object.fromEntries(
+    found.map((m) => [m._id.toHexString(), { excerpt: excerpt(m.text), kind: m.kind, status: m.status }]),
+  );
 }
 
 // The statuses a person may move a memory to, each from the statuses it may start at.
