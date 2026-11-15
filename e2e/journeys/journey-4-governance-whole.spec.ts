@@ -184,9 +184,17 @@ for (const [device, viewport] of Object.entries(VIEWPORTS)) {
         await expect(entries.filter({ hasText: /Kept a candidate \w+, so it's recalled now/ })).toHaveCount(1);
         await expect(entries.filter({ hasText: "Saved a convention (added here)" })).toHaveCount(1);
         await expect(entries.filter({ hasText: `Made the API key “${KEY}”` })).toHaveCount(1);
-        // The forgotten memories' words are nowhere in the log (rubric 9): it names counts, not text. (The sidebar shows
+        // The forgotten memories' words are nowhere in the log (rubric 9): the forget names what is safe about what went
+        // and says the text isn't kept, and the save entry of the forgotten manual memory says so too; neither quotes
+        // them. The kept candidate is still the person's, so its entry quotes it and opens it (#147). (The sidebar shows
         // the person's own address, which carries the run's name; that's theirs to see.)
-        await expect(page.getByRole("main").getByText(run)).toHaveCount(0);
+        const main = page.getByRole("main");
+        await expect(entries.first()).toContainText("The forgotten text isn’t kept.");
+        await expect(entries.filter({ hasText: "Saved a convention (added here)" })).toContainText(
+          "Since forgotten, so its text isn’t kept.",
+        );
+        await expect(main.getByText(/release train|changelog lives/)).toHaveCount(0);
+        await expect(main.getByRole("link", { name: `Open the memory: “${suggested}”` })).toBeVisible();
       } finally {
         // Whatever happened, what this test made goes: the memories by their exact text (the kept one, and the two if
         // the forget never happened), then the key. The account itself goes with the run's namespace at cleanup.
