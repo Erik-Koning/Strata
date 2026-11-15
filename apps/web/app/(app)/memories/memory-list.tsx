@@ -5,7 +5,7 @@ import type { MemoryStatus } from "@strata/contracts";
 // before anything changes, and the person confirms once.
 import { Archive, CheckCircle2, LoaderCircle, RotateCcw, Trash2, X } from "lucide-react";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState, useTransition } from "react";
-import { KindChip, StatusChip } from "../../../components/chips.tsx";
+import { KindChip, projectLabel, StatusChip } from "../../../components/chips.tsx";
 import { ScrollRegion } from "../../../components/scroll-region.tsx";
 import { Ago } from "../../../components/time.tsx";
 import { changeStatus, confirmForget, previewForget } from "./actions.ts";
@@ -215,7 +215,7 @@ export function MemoryList({ rows, empty }: { rows: MemoryRow[]; empty: ReactNod
                       {m.trust} · {Math.round(m.confidence * 100)}%
                     </span>
                     <span className="chip chip-mono" title="Project">
-                      {m.project === "*" ? "all projects" : m.project}
+                      {projectLabel(m.project)}
                     </span>
                     <span className="chip chip-mono" title="Where it came from">
                       {m.source}

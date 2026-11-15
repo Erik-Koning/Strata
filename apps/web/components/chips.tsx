@@ -7,6 +7,11 @@ const STATUS_LABEL: Record<MemoryStatus, string> = {
   archived: "Archived",
 };
 
+/** How a memory's project scope reads to a person: "*" is every project. */
+export function projectLabel(project: string): string {
+  return project === "*" ? "all projects" : project;
+}
+
 export function StatusChip({ status }: { status: MemoryStatus }) {
   return (
     <span className={`chip status-${status}`}>
