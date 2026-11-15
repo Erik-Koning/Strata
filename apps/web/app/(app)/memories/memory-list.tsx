@@ -1,14 +1,16 @@
 "use client";
 import type { MemoryStatus } from "@strata/contracts";
 // The memories, with what each one is and where it came from in view, and forgetting done deliberately: what goes
-// (the memories, the summaries made from them, and their words in the captured events) is counted and shown before
-// anything changes, and the person confirms once.
+// (the memories, quoted, the summaries made from them, and their words in the captured events) is shown and counted
+// before anything changes, and the person confirms once.
 import { Archive, CheckCircle2, LoaderCircle, RotateCcw, Trash2, X } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState, useTransition } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState, useTransition } from "react";
 import { KindChip, StatusChip } from "../../../components/chips.tsx";
+import { ScrollRegion } from "../../../components/scroll-region.tsx";
 import { Ago } from "../../../components/time.tsx";
 import { changeStatus, confirmForget, previewForget } from "./actions.ts";
 import { landingOrder } from "./focus.ts";
+import { keepLabel, quotedTexts } from "./forget-quote.ts";
 
 export interface MemoryRow {
   id: string;
@@ -37,6 +39,11 @@ type Landing = { row: string | null; next: string[]; index: number };
 export function MemoryList({ rows, empty }: { rows: MemoryRow[]; empty: ReactNode }) {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [targets, setTargets] = useState<string[]>([]);
+  // The texts the dialog quotes, taken when the person asks. A single one is clamped until they show all of it; several
+  // are a scrolling list, each clamped to a few lines so a long one doesn't hide the rest.
+  const [quoted, setQuoted] = useState<{ id: string; text: string }[]>([]);
+  const [showAll, setShowAll] = useState(false);
+  const [clamped, setClamped] = useState(false);
   const [counts, setCounts] = useState<Preview | null>(null);
   // Set when a confirm had lapsed (or was spent) and the dialog counted again: the person checks the new counts.
   const [recounted, setRecounted] = useState(false);
@@ -48,6 +55,16 @@ export function MemoryList({ rows, empty }: { rows: MemoryRow[]; empty: ReactNod
   const status = useRef<HTMLDivElement>(null);
   const emptied = useRef<HTMLDivElement>(null);
   const landing = useRef<Landing | null>(null);
+  const quote = useRef<HTMLParagraphElement>(null);
+
+  // Whether the single quote is cut by its clamp, measured once the dialog is open, so "Show all" appears only when
+  // there's more to show.
+  const single = quoted.length === 1 ? (quoted[0]?.text ?? null) : null;
+  useLayoutEffect(() => {
+    const el = quote.current;
+    if (!el || showAll || single === null) return;
+    setClamped(el.scrollHeight > el.clientHeight + 1);
+  }, [single, showAll]);
 
   const planLanding = (row: string | null, removed: string[]) => {
     const ids = rows.map((r) => r.id);
@@ -87,6 +104,8 @@ export function MemoryList({ rows, empty }: { rows: MemoryRow[]; empty: ReactNod
 
   const askForget = (ids: string[]) => {
     setTargets(ids);
+    setQuoted(quotedTexts(rows, ids));
+    setShowAll(false);
     setCounts(null);
     setRecounted(false);
     dialog.current?.showModal();
@@ -247,12 +266,49 @@ export function MemoryList({ rows, empty }: { rows: MemoryRow[]; empty: ReactNod
       <dialog
         ref={dialog}
         aria-labelledby="forget-title"
-        className="m-auto w-[min(460px,calc(100vw-32px))] rounded-[16px] border border-line bg-surface p-0 text-ink shadow-2xl backdrop:bg-black/40"
+        className="m-auto max-h-[calc(100dvh-32px)] w-[min(460px,calc(100vw-32px))] overflow-y-auto rounded-[16px] border border-line bg-surface p-0 text-ink shadow-2xl backdrop:bg-black/40"
       >
         <div className="p-6">
           <h2 id="forget-title" className="font-semibold text-[18px]">
             Forget {targets.length === 1 ? "this memory" : `${targets.length} memories`}?
           </h2>
+          {quoted.length === 1 ? (
+            <figure className="mt-3">
+              <blockquote className="rounded-[8px] border-line border-l-[3px] bg-surface-2 px-3 py-2 text-[14.5px] leading-relaxed">
+                <p
+                  ref={quote}
+                  id="forget-quote"
+                  className={`whitespace-pre-wrap break-words ${showAll ? "" : "line-clamp-4"}`}
+                >
+                  {single}
+                </p>
+              </blockquote>
+              {clamped || showAll ? (
+                <button
+                  type="button"
+                  className="btn btn-quiet btn-sm mt-1"
+                  aria-expanded={showAll}
+                  aria-controls="forget-quote"
+                  onClick={() => setShowAll((v) => !v)}
+                >
+                  {showAll ? "Show less" : "Show all"}
+                </button>
+              ) : null}
+            </figure>
+          ) : quoted.length > 1 ? (
+            <ScrollRegion
+              label="Memories to forget"
+              className="mt-3 max-h-[min(208px,30dvh)] overflow-y-auto rounded-[8px] border border-line"
+            >
+              <ul className="divide-y divide-line text-[14px] leading-relaxed">
+                {quoted.map((q) => (
+                  <li key={q.id} className="px-3 py-2">
+                    <p className="line-clamp-3 whitespace-pre-wrap break-words">{q.text}</p>
+                  </li>
+                ))}
+              </ul>
+            </ScrollRegion>
+          ) : null}
           {counts ? (
             <>
               <p className="mt-2 text-[14.5px] text-ink-2">
@@ -295,7 +351,7 @@ export function MemoryList({ rows, empty }: { rows: MemoryRow[]; empty: ReactNod
           ) : null}
           <div className="mt-6 flex justify-end gap-2">
             <button ref={keep} type="button" className="btn" onClick={() => dialog.current?.close()}>
-              Keep them
+              {keepLabel(targets.length)}
             </button>
             <button
               type="button"
