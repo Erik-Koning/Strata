@@ -1,10 +1,10 @@
 "use client";
 import type { MemoryStatus } from "@strata/contracts";
+import { Archive, CheckCircle2, LoaderCircle, RotateCcw, Trash2, X } from "lucide-react";
 // The memories, with what each one is and where it came from in view, and forgetting done deliberately: what goes
 // (the memories, quoted, the summaries made from them, and their words in the captured events) is shown and counted
 // before anything changes, and the person confirms once.
 import Link from "next/link";
-import { Archive, CheckCircle2, LoaderCircle, RotateCcw, Trash2, X } from "lucide-react";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState, useTransition } from "react";
 import { KindChip, projectLabel, StatusChip } from "../../../components/chips.tsx";
 import { plural } from "../../../components/plural.ts";
@@ -178,9 +178,8 @@ export function MemoryList({ rows, empty }: { rows: MemoryRow[]; empty: ReactNod
             <span className="flex-1">
               {done.kind === "forgot" ? (
                 <>
-                  Forgot {plural(done.memories, "memory", "memories")},{" "}
-                  {plural(done.summaries, "summary", "summaries")} and {plural(done.events, "captured event")}. It's in
-                  the audit log.
+                  Forgot {plural(done.memories, "memory", "memories")}, {plural(done.summaries, "summary", "summaries")}{" "}
+                  and {plural(done.events, "captured event")}. It's in the audit log.
                 </>
               ) : note ? (
                 <>
