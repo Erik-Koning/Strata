@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { CodeLine } from "../components/copy.tsx";
+import { CodeLine, overflows } from "../components/copy.tsx";
 import { ScrollRegion } from "../components/scroll-region.tsx";
 
 // axe scrollable-region-focusable: a block that scrolls takes focus and has a name (rubric 1).
@@ -15,11 +15,20 @@ describe("ScrollRegion", () => {
     );
   });
 
-  it("gives each code line its own name, the code itself, unless told otherwise", () => {
-    const a = renderToStaticMarkup(createElement(CodeLine, { code: "MEMORY_API_TOKEN=<your key>" }));
-    expect(a).toContain('<code role="region" aria-label="Code: MEMORY_API_TOKEN=&lt;your key&gt;" tabindex="0"');
-    const b = renderToStaticMarkup(createElement(CodeLine, { code: "x", label: "Install command" }));
-    expect(b).toContain('aria-label="Install command"');
+  it("renders a code line as plain code until it's measured: no tab stop, role or name for a line that fits", () => {
+    const html = renderToStaticMarkup(createElement(CodeLine, { code: "MEMORY_API_TOKEN=<your key>" }));
+    const tag = html.match(/<code[^>]*>/)?.[0] ?? "";
+    expect(tag).not.toContain("tabindex");
+    expect(tag).not.toContain("role=");
+    expect(tag).not.toContain("aria-label");
+    expect(html).toContain(">MEMORY_API_TOKEN=&lt;your key&gt;</code>");
+  });
+
+  it("counts a line as scrolling only when it's wider than its box, past a pixel of rounding", () => {
+    expect(overflows({ scrollWidth: 300, clientWidth: 300 })).toBe(false);
+    expect(overflows({ scrollWidth: 301, clientWidth: 300 })).toBe(false);
+    expect(overflows({ scrollWidth: 302, clientWidth: 300 })).toBe(true);
+    expect(overflows({ scrollWidth: 900, clientWidth: 300 })).toBe(true);
   });
 
   it("makes each code line a 44px-tall target that fills its row, with padding between the ring and the code", () => {
