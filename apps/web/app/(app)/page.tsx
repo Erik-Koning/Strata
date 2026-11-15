@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { KindChip, StatusChip } from "../../components/chips.tsx";
 import { FrozenPreview } from "../../components/frozen.tsx";
+import { SessionId } from "../../components/session.tsx";
 import { Ago } from "../../components/time.tsx";
 import { DEFAULT_ORG } from "../../server/api-auth.ts";
 import { frozen } from "../../server/memory/frozen.ts";
@@ -182,8 +183,14 @@ export default async function OverviewPage() {
                   <li key={s.sessionID} className="flex items-center gap-3 px-5 py-3">
                     <span className="min-w-0 flex-1">
                       <span className="block truncate font-medium text-[14px]">{s.project}</span>
-                      <span className="block truncate font-mono text-[12px] text-ink-3">
-                        {s.sessionID.slice(0, 8)} · {s.prompts} prompts · {s.events} events
+                      {/* The session id sits outside the truncated counts: a clipping box would cut its focus ring
+                          and its phone tap area (rubric 1, 2, 4). The counts give way first. */}
+                      <span className="flex items-baseline font-mono text-[12px] text-ink-3">
+                        <SessionId id={s.sessionID} className="shrink-0" />
+                        <span className="min-w-0 truncate">
+                          {"\u00a0· "}
+                          {s.prompts} prompts · {s.events} events
+                        </span>
                       </span>
                     </span>
                     <Ago at={new Date(s.last).toISOString()} className="text-[12.5px] text-ink-3" />

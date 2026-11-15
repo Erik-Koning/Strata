@@ -7,6 +7,7 @@ import { Archive, CheckCircle2, LoaderCircle, RotateCcw, Trash2, X } from "lucid
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState, useTransition } from "react";
 import { KindChip, projectLabel, StatusChip } from "../../../components/chips.tsx";
 import { ScrollRegion } from "../../../components/scroll-region.tsx";
+import { SessionId } from "../../../components/session.tsx";
 import { Ago } from "../../../components/time.tsx";
 import { changeStatus, confirmForget, previewForget } from "./actions.ts";
 import { landingOrder } from "./focus.ts";
@@ -219,7 +220,12 @@ export function MemoryList({ rows, empty }: { rows: MemoryRow[]; empty: ReactNod
                     </span>
                     <span className="chip chip-mono" title="Where it came from">
                       {m.source}
-                      {m.sessionID ? ` · ${m.sessionID.slice(0, 8)}` : ""}
+                      {m.sessionID ? (
+                        <>
+                          {" · "}
+                          <SessionId id={m.sessionID} />
+                        </>
+                      ) : null}
                     </span>
                     <Ago at={m.createdAt} className="text-[12.5px] text-ink-3 sm:ml-auto" />
                   </div>

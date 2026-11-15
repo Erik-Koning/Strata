@@ -31,12 +31,13 @@ export function utcText(at: string): string {
   return Number.isNaN(date.getTime()) ? at : `${date.toISOString().slice(0, 16).replace("T", " ")} UTC`;
 }
 
-const OWN = "group focus-visible:outline-hidden! max-sm:-my-3.5 max-sm:inline-block max-sm:min-w-11 max-sm:py-3.5";
-const RING =
+export const OWN =
+  "group focus-visible:outline-hidden! max-sm:-my-3.5 max-sm:inline-block max-sm:min-w-11 max-sm:py-3.5";
+export const RING =
   "absolute top-0 left-0 z-10 -mx-1 -my-0.5 hidden whitespace-nowrap rounded-[4px] bg-surface px-1 py-0.5 " +
   "outline-[var(--focus)] group-focus:block group-focus-visible:outline-2 group-data-dismissed:hidden!";
 // The relative text: unseen while the exact time is drawn over it; seen again, with the focus ring, once dismissed.
-const RELATIVE =
+export const RELATIVE =
   "rounded-[2px] outline-offset-2 outline-[var(--focus)] group-focus:invisible group-data-dismissed:visible! " +
   "group-data-dismissed:group-focus-visible:outline-2";
 
@@ -55,7 +56,7 @@ export function undismiss(event: FocusEvent<HTMLElement>) {
 
 /** Slides the shown exact time left by as much as it would run past the box it sits in: the nearest one that clips or
  * has a background of its own (a card, a tinted row), else the window. */
-function fit(event: FocusEvent<HTMLElement>) {
+export function fit(event: FocusEvent<HTMLElement>) {
   const ring = event.currentTarget.querySelector<HTMLElement>("[data-exact]");
   if (!ring) return;
   ring.style.translate = "";
