@@ -1,6 +1,7 @@
 import { Archive, KeyRound, Layers, ScrollText, Sparkles, Trash2, Wand2 } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
+import { projectLabel } from "../../../components/chips.tsx";
 import { Ago } from "../../../components/time.tsx";
 import type { AuditDoc } from "../../../server/collections.ts";
 import {
@@ -226,7 +227,7 @@ export default async function AuditPage({ searchParams }: PageProps<"/audit">) {
                       : e.actor.kind === "key"
                         ? `key “${e.actor.label}”`
                         : e.actor.label}
-                    {e.scope && "project" in e.scope && e.scope.project ? ` · ${e.scope.project}` : ""}
+                    {e.scope && "project" in e.scope && e.scope.project ? ` · ${projectLabel(e.scope.project)}` : ""}
                   </p>
                   <Subjects entry={e} subjects={subjects} />
                 </div>
