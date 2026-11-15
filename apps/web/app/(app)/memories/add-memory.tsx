@@ -54,7 +54,7 @@ export function AddMemory({ projects }: { projects: string[] }) {
           </datalist>
         </div>
         <div className="flex items-end">
-          <button type="submit" className="btn btn-primary w-full min-h-[42px]" disabled={pending}>
+          <button type="submit" className="btn btn-primary btn-field w-full" disabled={pending}>
             {pending ? "Saving…" : "Save memory"}
           </button>
         </div>

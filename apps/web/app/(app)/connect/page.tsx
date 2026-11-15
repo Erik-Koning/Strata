@@ -49,7 +49,9 @@ export default async function ConnectPage() {
         title="Connect Claude Code"
         lede="Four steps, about a minute. The plugin captures what matters from your sessions, gives Claude what it should remember, and never changes bytes it already sent, so the prompt cache holds."
       />
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
+      {/* minmax(0,1fr) below lg too, not the implicit auto column: a long key name truncates in its card instead of
+          widening the page. */}
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
         <ol className="card p-6 sm:p-8">
           <Step n={1} title="Make an API key">
             <KeyMaker origin={origin} />
@@ -64,25 +66,26 @@ export default async function ConnectPage() {
                   <CodeLine code={`/plugin marketplace add ${repo}`} />
                   <CodeLine code="/plugin install strata@strata" />
                 </div>
-                <p className="mt-3 text-[13.5px] text-ink-3">
-                  Or for one session:{" "}
-                  <span className="kbd break-all">
-                    claude --plugin-dir {isPath(repo) ? repo : "<your copy of it>"}/clients/claude-code
-                  </span>
-                </p>
+                {/* A CodeLine, not inline code: the path can outrun the column, and it scrolls rather than
+                    breaking mid-word (rubric 2). */}
+                <p className="mt-3 mb-2 text-[13.5px] text-ink-3">Or for one session:</p>
+                <CodeLine
+                  code={`claude --plugin-dir ${isPath(repo) ? repo : "<your copy of it>"}/clients/claude-code`}
+                />
               </>
             ) : (
               <p className="text-[14px] text-ink-2">
                 This app doesn't say where to get the plugin yet. Ask whoever runs it for the Strata repository, then in
                 Claude Code add it as a plugin marketplace and run{" "}
-                <span className="kbd">/plugin install strata@strata</span>.
+                <span className="kbd break-normal">/plugin install strata@strata</span>.
               </p>
             )}
           </Step>
           <Step n={3} title="Point it at this app">
             <p className="mb-3 text-[14px] text-ink-2">
-              Set these two in <span className="kbd">~/.claude/settings.json</span> under{" "}
-              <span className="kbd">env</span>, or in your shell. Step 1 gives you the snippet with your key filled in.
+              Set these two in <span className="kbd break-normal">~/.claude/settings.json</span> under{" "}
+              <span className="kbd whitespace-nowrap">env</span>, or in your shell. Step 1 gives you the snippet with
+              your key filled in.
             </p>
             <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-2">
               <CodeLine code={`MEMORY_API_URL=${origin}`} />
@@ -118,9 +121,13 @@ export default async function ConnectPage() {
                       ? "Idle"
                       : "Waiting for first use";
                 return (
-                  <li key={k._id.toHexString()} className={`px-5 py-4 ${k.revokedAt ? "opacity-60" : ""}`}>
+                  <li key={k._id.toHexString()} className="px-5 py-4">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="min-w-0 flex-1 truncate font-medium text-[14.5px]">{k.name}</span>
+                      <span
+                        className={`min-w-0 flex-1 truncate font-medium text-[14.5px] ${k.revokedAt ? "text-ink-3 line-through decoration-1" : ""}`}
+                      >
+                        {k.name}
+                      </span>
                       <span
                         className={`chip ${isLive ? "status-active" : k.revokedAt ? "status-archived" : "status-candidate"}`}
                       >

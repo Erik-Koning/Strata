@@ -22,6 +22,9 @@ export interface FakeApi {
   events: Map<string, MemoryEvent>;
   frozen: MemoryHit[];
   recalled: MemoryHit[];
+  // Forget dry runs not confirmed yet: each confirm and the ids it listed; and how many have been given.
+  pending: Map<string, string[]>;
+  confirms: number;
   // "up" answers; "fail" answers 500 to everything; "hang" never answers.
   mode: "up" | "fail" | "hang";
   close(): Promise<void>;
@@ -53,6 +56,8 @@ export async function startFakeApi(port = 0): Promise<FakeApi> {
     events: new Map(),
     frozen: [],
     recalled: [],
+    pending: new Map(),
+    confirms: 0,
     mode: "up",
     close: async () => undefined,
   };
@@ -102,14 +107,27 @@ export async function startFakeApi(port = 0): Promise<FakeApi> {
           return send(res, 201, { memory: { _id: "6750a00000000000000000ff", kind: kind ?? "fact", text } });
         }
         case "POST /api/memory/forget": {
-          const { ids, dryRun } = body as { ids?: string[]; dryRun?: boolean };
-          return send(res, 200, {
-            dryRun: Boolean(dryRun),
-            ids: ids ?? [],
-            memories: ids?.length ?? 1,
-            summaries: 2,
-            events: 3,
-          });
+          // Two steps, as the API: a dry run gives a confirm, and only that confirm forgets, once.
+          const { ids, dryRun, confirm } = body as { ids?: string[]; dryRun?: boolean; confirm?: string };
+          if (dryRun) {
+            const token = `fc_${String(++api.confirms).padStart(32, "0")}`;
+            api.pending.set(token, ids ?? ["6750a0000000000000000001"]);
+            return send(res, 200, {
+              dryRun: true,
+              ids: api.pending.get(token),
+              memories: api.pending.get(token)?.length,
+              summaries: 2,
+              events: 3,
+              confirm: token,
+            });
+          }
+          const listed = confirm ? api.pending.get(confirm) : undefined;
+          if (!listed)
+            return send(res, confirm ? 409 : 400, {
+              error: { code: "confirm_expired", message: "That confirm isn't valid." },
+            });
+          api.pending.delete(confirm!);
+          return send(res, 200, { dryRun: false, ids: listed, memories: listed.length, summaries: 2, events: 3 });
         }
         default:
           return send(res, 404, { error: { code: "not_found", message: "no such route" } });

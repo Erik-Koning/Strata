@@ -63,6 +63,9 @@ export interface FlushResult {
   sent: number;
   // Events the API refused as malformed, set aside under "dead:" so they never block the rest.
   dead: number;
+  // Entries listed but not readable (a folder, a file without read permission), passed over for this flush and left in
+  // place: there's nothing to set aside. Counted in left.
+  unreadable?: number;
   left: number;
   skipped?: "locked" | "backoff";
   error?: string;
@@ -112,15 +115,26 @@ export async function flush(
   if (!release) return { sent: 0, dead: 0, left: pending(store), skipped: "locked" };
   let sent = 0;
   let dead = 0;
+  // Without this an entry that's listed but can't be read would be picked again forever, the loop never awaiting.
+  const unreadable = new Set<string>();
+  const done = (result: FlushResult): FlushResult =>
+    unreadable.size ? { ...result, unreadable: unreadable.size } : result;
   try {
     for (;;) {
-      const keys = store.keys(OUTBOX).slice(0, options.batch ?? BATCH);
+      const keys = store
+        .keys(OUTBOX)
+        .filter((key) => !unreadable.has(key))
+        .slice(0, options.batch ?? BATCH);
       if (!keys.length) break;
+      const before = { dead, unreadable: unreadable.size };
       const events: { key: string; event: MemoryEvent }[] = [];
       for (const key of keys) {
         const raw = store.get(key);
         try {
-          if (raw === null) continue;
+          if (raw === null) {
+            unreadable.add(key);
+            continue;
+          }
           events.push({ key, event: JSON.parse(raw) as MemoryEvent });
         } catch {
           // Unreadable: keep it aside, out of the way.
@@ -129,7 +143,11 @@ export async function flush(
           dead++;
         }
       }
-      if (!events.length) continue;
+      if (!events.length) {
+        // A pass that delivered, set aside and passed over nothing would only repeat itself.
+        if (dead === before.dead && unreadable.size === before.unreadable) break;
+        continue;
+      }
       try {
         await api.events(
           events.map((e) => e.event),
@@ -156,12 +174,12 @@ export async function flush(
       touch(options.home || store.dir);
     }
     store.delete(BACKOFF);
-    return { sent, dead, left: pending(store) };
+    return done({ sent, dead, left: pending(store) });
   } catch (error) {
     const failures = backoff.failures + 1;
     const wait = Math.min(1000 * 2 ** (failures - 1), MAX_BACKOFF_MS);
     store.set(BACKOFF, JSON.stringify({ failures, nextAt: now + wait }));
-    return { sent, dead, left: pending(store), error: error instanceof Error ? error.message : String(error) };
+    return done({ sent, dead, left: pending(store), error: error instanceof Error ? error.message : String(error) });
   } finally {
     release();
   }

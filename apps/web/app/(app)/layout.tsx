@@ -37,7 +37,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
           </form>
         </div>
         <form action={signOut} className="md:hidden">
-          <button type="submit" className="btn btn-quiet btn-sm min-h-11" aria-label="Sign out">
+          <button type="submit" className="btn btn-quiet btn-sm" aria-label="Sign out">
             <LogOut size={17} aria-hidden />
           </button>
         </form>
