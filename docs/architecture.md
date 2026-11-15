@@ -366,10 +366,12 @@ stub's record held none either (the plugin's tools were offered as usual).
 ## Testing
 
 Five levels, each where the gate runs it: unit (`pnpm test`, Vitest per package, no database), database and API
-(`pnpm test:db`, on a database of its own on `MONGODB_URI`), the plugin's acceptance tests (`pnpm test:acceptance`,
-its hooks as real processes), the end-to-end suite (`pnpm test:e2e`, Playwright, against a running app), and the page
-checks (`a6g pages`, the factory's, driven by `.a6g/harness.json`). The first three are the packages'; the last two are
-the harness, described here.
+(`pnpm test:db`, on a database of its own on `MONGODB_URI`), the brief's acceptance list for both clients
+(`pnpm test:acceptance`: the Claude Code client's `test-acceptance/`, its hooks as real processes against a fake API,
+then the OpenCode plugin's `test/acceptance.test.ts`, its hooks through the fake host against a fake API; each runs
+alone with its package's `test:acceptance`), the end-to-end suite (`pnpm test:e2e`, Playwright, against a running app),
+and the page checks (`a6g pages`, the factory's, driven by `.a6g/harness.json`). The first three are the packages'; the
+last two are the harness, described here.
 
 ### The suite
 
@@ -387,6 +389,7 @@ root `pnpm test`; the root `pnpm typecheck` covers the workspace packages, not `
 | `e2e/fixtures/test.ts`                | `test` and `expect` for every spec: Playwright's with a fixed clock on each page                                                    |
 | `e2e/access.spec.ts`                  | `@access`: one person's key is refused another's scope on every route; the record is unchanged                                      |
 | `e2e/journeys/journey-<id>-*.spec.ts` | One file per journey, each test tagged `@journey-<id>`; the journey's test tasks add to it                                          |
+| `e2e/fixtures/opencode.ts`            | Journey 2's real OpenCode: `scripts/oc-sandbox.sh serve` on ports of the run's own, driven over its HTTP API, behind a relay        |
 
 The app is never started by the tests: `PLAYWRIGHT_BASE_URL` says where it runs (the team's, `http://localhost:9316`,
 by default). To run it against your own preview:
