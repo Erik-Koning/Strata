@@ -111,6 +111,23 @@ describe("the hooks", () => {
     expect((compress?.body as { messages: unknown[] } | undefined)?.messages).toHaveLength(2);
   });
 
+  it("on PreCompact, a secret straddling the 8000-character cut is redacted in what's queued and sent", async () => {
+    const { store, deps } = await harness();
+    const transcript = join(tempHome(), "transcript.jsonl");
+    const token = `ghp_${"abcdefghijklmnopqrstuvwxyz0123456789"}`; // made up, in the redactor's shape
+    const text = `${"x".repeat(7970)} ${token} then more`;
+    writeFileSync(transcript, JSON.stringify({ type: "user", uuid: "u1", message: { role: "user", content: text } }));
+    await handle(
+      { session_id: "s1", hook_event_name: "PreCompact", trigger: "auto", transcript_path: transcript },
+      deps,
+    );
+    const compress = api!.requests.find((r) => r.path === "/api/memory/compress");
+    for (const sent of [JSON.stringify(queued(store)[0]), JSON.stringify(compress?.body)]) {
+      expect(sent).not.toContain("ghp_");
+      expect(sent).toContain("[REDACTED:github-token]");
+    }
+  });
+
   it("on Stop, capture Claude's last message as the assistant's and start the flusher", async () => {
     const { store, deps, kicks } = await harness();
     await handle({ session_id: "s1", hook_event_name: "Stop", last_assistant_message: "Done." }, deps);
