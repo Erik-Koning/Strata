@@ -66,6 +66,9 @@ test("a person signs in, sees what's remembered with its status and provenance, 
     const dialog = page.getByRole("dialog");
     await expect(dialog).toBeVisible();
     await expect(dialog.getByRole("heading", { name: "Forget this memory?" })).toBeVisible();
+    // Rubric 5: it quotes the memory it would remove, in its own words, and the way out names one memory.
+    await expect(dialog.locator("blockquote")).toHaveText(text);
+    await expect(dialog.getByRole("button", { name: "Keep it" })).toBeVisible();
     await expect(dialog.getByText("This can't be undone:")).toBeVisible();
     await expect(
       dialog.getByRole("listitem").filter({ hasText: "Memories removed" }).getByText("1", { exact: true }),
