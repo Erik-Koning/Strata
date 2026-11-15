@@ -6,7 +6,8 @@
   "type": "module",
   "scripts": {
     "typecheck": "tsc -p .",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:acceptance": "vitest run test/acceptance.test.ts"
   },
   "dependencies": {
     "@opencode-ai/plugin": "1.19.5",

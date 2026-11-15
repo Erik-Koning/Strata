@@ -15,7 +15,7 @@
     "format": "biome check --write .",
     "test": "tsc -p e2e && pnpm -r --workspace-concurrency=1 run test",
     "test:db": "pnpm --filter @strata/web run test:db",
-    "test:acceptance": "pnpm --filter @strata/claude-code run test:acceptance",
+    "test:acceptance": "pnpm --filter @strata/claude-code run test:acceptance && pnpm --filter @strata/opencode test:acceptance",
     "db:indexes": "pnpm --filter @strata/web run db:indexes",
     "db:seed": "pnpm --filter @strata/web run db:seed",
     "check:cache": "node scripts/check-cache.ts",
