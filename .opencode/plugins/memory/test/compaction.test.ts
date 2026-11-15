@@ -250,6 +250,18 @@ describe("toTranscript", () => {
     expect(out[0]!.text).toBe("m6");
   });
 
+  it("redacts before it cuts, so a secret straddling MAX_CHARS leaves nothing of itself", () => {
+    // The token runs from MAX_CHARS - 30 to MAX_CHARS + 10: cut first, its first 30 characters would stay.
+    const head = "x".repeat(MAX_CHARS - 31);
+    const out = toTranscript([msg("user", `${head} ${FAKE_GITHUB_TOKEN} and more after it`)]);
+    const text = out[0]!.text;
+    expect(head.length + 1 + FAKE_GITHUB_TOKEN.length).toBeGreaterThan(MAX_CHARS);
+    expect(text.length).toBeLessThanOrEqual(MAX_CHARS);
+    expect(text).toContain("[REDACTED:github-token]");
+    expect(text).not.toContain("ghp_");
+    expect(text).not.toContain(FAKE_GITHUB_TOKEN.slice(4, 12));
+  });
+
   it("reads anything else as no messages", () => {
     expect(toTranscript(undefined)).toEqual([]);
     expect(toTranscript({ data: [] })).toEqual([]);

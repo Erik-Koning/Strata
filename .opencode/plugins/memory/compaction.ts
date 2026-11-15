@@ -10,7 +10,8 @@
 // never touched.
 //
 //   messages   the session's user and assistant text, as the compress route takes it: synthetic parts (recall's) and
-//              ignored ones left out, tools left out, each cut at MAX_CHARS, the last MAX_MESSAGES.
+//              ignored ones left out, tools left out, each redacted whole and then cut at MAX_CHARS (cut first, a
+//              secret across the cut would lose the tail the redactor matches on), the last MAX_MESSAGES.
 //   outbox     { kind: "transcript", payload: { messages } }, redacted by the outbox, sent later with an idempotency key.
 //   compress   one call, redacted before it goes, within the 5 s the hook started with.
 //   refresh    freeze.refresh, side by side with compress. Every request after this one sends the new block, byte for
@@ -53,9 +54,11 @@ export function toTranscript(messages: unknown): TranscriptMessage[] {
       .trim();
     if (!text) continue;
     const id = message.info?.id;
+    // Redact before cutting: a secret straddling MAX_CHARS would otherwise keep its head and slip past the redactor.
+    const clean = redact(text);
     out.push({
       role,
-      text: text.length > MAX_CHARS ? text.slice(0, MAX_CHARS) : text,
+      text: clean.length > MAX_CHARS ? clean.slice(0, MAX_CHARS) : clean,
       ...(typeof id === "string" ? { id: id.slice(0, 200) } : {}),
     });
   }

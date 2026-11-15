@@ -237,8 +237,8 @@ What each hook means for the cache rules, as OpenCode's code calls it:
   text). Recall and `freeze.ensure` run side by side, so a session's first prompt waits one 800 ms budget, not two.
 - **Compaction.** The hook can't hand OpenCode a finished summary. It can add to the compaction prompt (`context`) or
   replace it (`prompt`, never touched). `compaction.ts` reads the session from the local OpenCode server (user and
-  assistant text only: no tools, no synthetic or ignored parts, so recall's own part isn't sent back; each message cut
-  at 8000 characters, the last 400), queues it in the outbox as a `transcript` event, and sends it, redacted, to
+  assistant text only: no tools, no synthetic or ignored parts, so recall's own part isn't sent back; each message redacted
+  whole, then cut at 8000 characters, the last 400), queues it in the outbox as a `transcript` event, and sends it, redacted, to
   `POST /api/memory/compress` within what's left of 5 s from the hook's start. A summary goes into `context` inside
   `<memory-summary>` (at most 8000 characters) and OpenCode's model writes the summary with it; with no answer in time,
   no summary, or no text in the session, `context` stays empty and OpenCode compacts as it always does. Side by side,
