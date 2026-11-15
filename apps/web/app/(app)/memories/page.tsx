@@ -140,6 +140,7 @@ export default async function MemoriesPage({ searchParams }: PageProps<"/memorie
 
       <MemoryList
         rows={memoryRows}
+        showing={id === undefined ? status : "all"}
         empty={
           <div className="card px-6 py-12 text-center">
             <p className="font-semibold text-[16px]">

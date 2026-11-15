@@ -3,9 +3,12 @@ import { APIError } from "better-auth/api";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { auth } from "../../server/auth.ts";
+import { type AuthField, missing } from "./missing.ts";
 
 export interface AuthState {
   error: string | null;
+  // The field the error is about, which takes focus; null when it's about the whole form.
+  field: AuthField | null;
   email: string;
   name: string;
 }
@@ -24,12 +27,14 @@ const field = (form: FormData, name: string): string => {
 export async function signIn(_: AuthState, form: FormData): Promise<AuthState> {
   const email = field(form, "email").toLowerCase();
   const password = typeof form.get("password") === "string" ? (form.get("password") as string) : "";
-  if (!email || !password) return { error: "Enter your email and your password.", email, name: "" };
+  const empty = missing({ email, password }, ["email", "password"]);
+  if (empty) return { ...empty, email, name: "" };
   try {
     await auth().api.signInEmail({ body: { email, password }, headers: await headers() });
   } catch (error) {
-    if (error instanceof APIError) return { error: "That email and password don't match an account.", email, name: "" };
-    return { error: "Couldn't sign you in just now. Try again in a moment.", email, name: "" };
+    if (error instanceof APIError)
+      return { error: "That email and password don't match an account.", field: null, email, name: "" };
+    return { error: "Couldn't sign you in just now. Try again in a moment.", field: null, email, name: "" };
   }
   redirect(safeNext(form.get("next")));
 }
@@ -38,8 +43,10 @@ export async function signUp(_: AuthState, form: FormData): Promise<AuthState> {
   const name = field(form, "name");
   const email = field(form, "email").toLowerCase();
   const password = typeof form.get("password") === "string" ? (form.get("password") as string) : "";
-  if (!name || !email) return { error: "Enter your name and your email.", email, name };
-  if (password.length < 10) return { error: "Use a password of 10 characters or more.", email, name };
+  const empty = missing({ name, email }, ["name", "email"]);
+  if (empty) return { ...empty, email, name };
+  if (password.length < 10)
+    return { error: "Use a password of 10 characters or more.", field: "password", email, name };
   try {
     await auth().api.signUpEmail({ body: { name, email, password }, headers: await headers() });
   } catch (error) {
@@ -49,11 +56,12 @@ export async function signUp(_: AuthState, form: FormData): Promise<AuthState> {
         error: exists
           ? "There's already an account for that email. Sign in instead."
           : error.message || "Couldn't create the account.",
+        field: null,
         email,
         name,
       };
     }
-    return { error: "Couldn't create the account just now. Try again in a moment.", email, name };
+    return { error: "Couldn't create the account just now. Try again in a moment.", field: null, email, name };
   }
   redirect("/connect");
 }

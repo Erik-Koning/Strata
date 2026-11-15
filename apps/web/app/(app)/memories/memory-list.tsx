@@ -1,6 +1,6 @@
 "use client";
 import type { MemoryStatus } from "@strata/contracts";
-import { Archive, CheckCircle2, LoaderCircle, RotateCcw, Trash2, X } from "lucide-react";
+import { Archive, CheckCircle2, Info, LoaderCircle, RotateCcw, Trash2, X } from "lucide-react";
 // The memories, with what each one is and where it came from in view, and forgetting done deliberately: what goes
 // (the memories, quoted, the summaries made from them, and their words in the captured events) is shown and counted
 // before anything changes, and the person confirms once.
@@ -39,8 +39,16 @@ type Done = ({ kind: "forgot" } & Counts) | { kind: StatusChange; ok: boolean };
 type Landing = { row: string | null; next: string[]; index: number };
 
 // `empty` is what shows when there are no rows. It renders here, not in the page, so the list keeps its state (the
-// status line, where focus goes) when the last row leaves it.
-export function MemoryList({ rows, empty }: { rows: MemoryRow[]; empty: ReactNode }) {
+// status line, where focus goes) when the last row leaves it. `showing` is the status the list is filtered to.
+export function MemoryList({
+  rows,
+  empty,
+  showing = "all",
+}: {
+  rows: MemoryRow[];
+  empty: ReactNode;
+  showing?: MemoryStatus | "all";
+}) {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [targets, setTargets] = useState<string[]>([]);
   // The texts the dialog quotes, taken when the person asks. A single one is clamped until they show all of it; several
@@ -153,7 +161,9 @@ export function MemoryList({ rows, empty }: { rows: MemoryRow[]; empty: ReactNod
     });
   };
 
-  const note = done && done.kind !== "forgot" ? statusNote(done.kind, done.ok) : null;
+  const note = done && done.kind !== "forgot" ? statusNote(done.kind, done.ok, showing) : null;
+  // A change that didn't happen is said plainly, without the success check and colour.
+  const unchanged = done !== null && done.kind !== "forgot" && !done.ok;
 
   // Dismiss takes the status line, and the button with it, out of the page: focus goes on to the list's first
   // control (select all), or to the empty state when nothing is listed, not to the page's body.
@@ -172,14 +182,22 @@ export function MemoryList({ rows, empty }: { rows: MemoryRow[]; empty: ReactNod
           <div
             ref={status}
             tabIndex={-1}
-            className="mb-4 flex items-center gap-3 rounded-[12px] bg-accent-soft px-4 py-3 text-[14px] text-accent-text"
+            className={`mb-4 flex items-center gap-3 rounded-[12px] px-4 py-3 text-[14px] ${unchanged ? "bg-surface-2 text-ink-2" : "bg-accent-soft text-accent-text"}`}
           >
-            <CheckCircle2 size={17} aria-hidden className="shrink-0" />
+            {unchanged ? (
+              <Info size={17} aria-hidden className="shrink-0 text-ink-3" />
+            ) : (
+              <CheckCircle2 size={17} aria-hidden className="shrink-0" />
+            )}
             <span className="flex-1">
               {done.kind === "forgot" ? (
                 <>
                   Forgot {plural(done.memories, "memory", "memories")}, {plural(done.summaries, "summary", "summaries")}{" "}
-                  and {plural(done.events, "captured event")}. It's in the audit log.
+                  and {plural(done.events, "captured event")}. It's in the{" "}
+                  <Link href="/audit?show=forgets" className="font-semibold underline underline-offset-2">
+                    audit log
+                  </Link>
+                  .
                 </>
               ) : note ? (
                 <>
