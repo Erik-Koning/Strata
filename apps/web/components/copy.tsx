@@ -42,6 +42,7 @@ export function overflows(el: { scrollWidth: number; clientWidth: number }) {
 export function CodeLine({ code, label = `Code: ${code}` }: { code: string; label?: string }) {
   const ref = useRef<HTMLElement>(null);
   const [scrolls, setScrolls] = useState(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: new code can outgrow a box whose size stays the same.
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
