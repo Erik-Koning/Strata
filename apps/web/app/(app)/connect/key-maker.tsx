@@ -14,7 +14,9 @@ export function KeyMaker({ origin }: { origin: string }) {
     // minmax(0,1fr), not the implicit auto column: the settings <pre> must scroll inside the step, not widen the page.
     <div className="grid grid-cols-[minmax(0,1fr)] gap-4">
       <form action={action} className="flex flex-wrap items-end gap-3">
-        <div className="min-w-[220px] flex-1">
+        {/* Grows from 220px and wraps the button below it when the row is narrower, but never wider than the column:
+            min-w-0, not a 220px floor, so at 320 the field fits the card. */}
+        <div className="min-w-0 flex-[1_1_220px]">
           <label className="label" htmlFor="key-name">
             Name it after the machine or the client
           </label>
@@ -27,7 +29,8 @@ export function KeyMaker({ origin }: { origin: string }) {
       {state.key && settings ? (
         <div className="rounded-[12px] border border-accent/35 bg-accent-soft p-4">
           <p className="flex items-center gap-2 font-medium text-[14px] text-accent-text">
-            <ShieldAlert size={16} aria-hidden /> Copy it now: “{state.name}” is shown only this once.
+            <ShieldAlert size={16} aria-hidden className="shrink-0" /> Copy it now: “{state.name}” is shown only this
+            once.
           </p>
           <div className="mt-3 flex items-center gap-2 rounded-[10px] border border-line bg-surface p-1 pr-1.5">
             <ScrollRegion as="code" label="Your new key" className={`${CODE_REGION} whitespace-nowrap`}>
@@ -36,12 +39,17 @@ export function KeyMaker({ origin }: { origin: string }) {
             <CopyButton text={state.key} label="Copy key" />
           </div>
           {/* Copy sits in the caption's row, above the block, so it never covers the snippet's text at any width.
-              The row wraps: where the caption can't have 18rem beside the button, the button drops below it,
-              and the path never breaks mid-word. */}
+              The row wraps: where the caption can't have 18rem beside the button, the button drops below it.
+              The path breaks only at its <wbr> after the slash, never mid-word, and never runs past the caption. */}
           <div className="mt-4 mb-2 flex flex-wrap items-end justify-between gap-x-3 gap-y-2">
             <p className="min-w-0 flex-[1_1_18rem] text-[14px] text-ink-2">
-              Or paste this into <span className="kbd whitespace-nowrap">~/.claude/settings.json</span>, merged with
-              what's there:
+              Or paste this into{" "}
+              <span className="kbd break-normal">
+                ~/.claude/
+                <wbr />
+                settings.json
+              </span>
+              , merged with what's there:
             </p>
             <div className="ml-auto shrink-0">
               <CopyButton text={settings} />

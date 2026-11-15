@@ -26,7 +26,9 @@ export function Nav() {
             }`}
           >
             <Icon size={17} aria-hidden className={current ? "text-accent" : "text-ink-3"} />
-            <span className={current ? "" : "max-md:sr-only"}>{label}</span>
+            {/* The top bar shows only the current page's label, on one line. Below 390px the bar has no room for it
+                beside the other icons, so it's read out but not shown: the pill and the accent icon mark the page. */}
+            <span className={current ? "whitespace-nowrap max-[389px]:sr-only" : "max-md:sr-only"}>{label}</span>
           </Link>
         );
       })}
