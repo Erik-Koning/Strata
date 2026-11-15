@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { KindChip, projectLabel, StatusChip } from "../../components/chips.tsx";
 import { FrozenPreview } from "../../components/frozen.tsx";
+import { plural } from "../../components/plural.ts";
 import { SessionId } from "../../components/session.tsx";
 import { Ago } from "../../components/time.tsx";
 import { DEFAULT_ORG } from "../../server/api-auth.ts";
@@ -15,8 +16,6 @@ export const metadata: Metadata = { title: "Overview" };
 
 const LIVE_MS = 5 * 60 * 1000;
 // The same count wording as the memory list and the audit page: "1 prompt", "3 events".
-const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
-
 export default async function OverviewPage() {
   const viewer = await requireViewer();
   const [stats, memories, sessions] = await Promise.all([
